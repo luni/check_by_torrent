@@ -95,6 +95,17 @@ class TestPieceFileTracker:
         assert tracker._index == FILES_BEYOND_TOTAL  # Should be beyond all files
         assert tracker._offset == 0  # Should reset to 0 when past end
 
+    def test_advance_with_offsets_across_file_boundary(self) -> None:
+        """Offset-aware contributions should identify exact byte ranges in each file."""
+        files = [(Path("file1.bin"), 100), (Path("file2.bin"), 200)]
+        tracker = PieceFileTracker(files)
+
+        result = tracker.advance_with_offsets(120)
+
+        assert result == [(Path("file1.bin"), 100, 0), (Path("file2.bin"), 20, 0)]
+        assert tracker._index == 1
+        assert tracker._offset == PIECE_SIZE_20
+
 
 class TestCollectMissingFiles:
     """Test the _collect_missing_files function."""
@@ -524,82 +535,80 @@ class TestOverwritePieceWithZeros:
 
     def test_overwrite_dry_run(self, tmp_path: Path) -> None:
         """Test dry run mode for overwriting pieces."""
-        # Create a test file with some data
         test_file = tmp_path / "test.bin"
         test_file.write_bytes(b"Hello, World!")
 
-        tracker = PieceFileTracker([(test_file, 13)])  # File size 13
-        tracker._offset = 5
-
         mock_writer = MagicMock()
-
-        # Test dry run
-        result = _overwrite_piece_with_zeros(tracker, 8, mock_writer, dry_run=True)
+        result = _overwrite_piece_with_zeros([(test_file, 8, 5)], mock_writer, dry_run=True)
 
         assert result is True
         mock_writer.write.assert_called()
-        # File should not be modified in dry run
         assert test_file.read_bytes() == b"Hello, World!"
 
     def test_overwrite_actual(self, tmp_path: Path) -> None:
-        """Test actual overwriting of pieces."""
-        # Create a test file with some data
+        """Test actual overwriting of pieces at the supplied offset."""
         test_file = tmp_path / "test.bin"
-        original_data = b"Hello, World!"
-        test_file.write_bytes(original_data)
-
-        tracker = PieceFileTracker([(test_file, 13)])  # File size 13
-        tracker._offset = 3  # Start at offset 3, so piece doesn't extend to end
+        test_file.write_bytes(b"Hello, World!")
 
         mock_writer = MagicMock()
-
-        # Test actual overwrite (overwrite 5 bytes from offset 3)
-        result = _overwrite_piece_with_zeros(tracker, 5, mock_writer, dry_run=False)
+        result = _overwrite_piece_with_zeros([(test_file, 5, 3)], mock_writer, dry_run=False)
 
         assert result is True
         mock_writer.write.assert_called()
-        # File should be partially overwritten with zeros
-        # Original: "Hello, World!" -> overwrite from offset 3 (positions 3,4,5,6,7)
-        # "Hello, World!" -> "Hel" + "\x00\x00\x00\x00\x00" + "orld!"
-        expected_data = b"Hel" + b"\x00" * 5 + b"orld!"
-        assert test_file.read_bytes() == expected_data
+        assert test_file.read_bytes() == b"Hel" + b"\x00" * 5 + b"orld!"
+
+    def test_overwrite_spans_multiple_files_with_correct_offsets(self, tmp_path: Path) -> None:
+        """Each file contribution should be overwritten at its own logical offset."""
+        file0 = tmp_path / "file0.bin"
+        file1 = tmp_path / "file1.bin"
+        file0.write_bytes(b"AAAAAA")
+        file1.write_bytes(b"BBBBBB")
+
+        mock_writer = MagicMock()
+        result = _overwrite_piece_with_zeros([(file0, 6, 0), (file1, 2, 0)], mock_writer, dry_run=False)
+
+        assert result is True
+        assert file0.read_bytes() == b"\x00" * 6
+        assert file1.read_bytes() == b"\x00\x00BBBB"
 
     def test_overwrite_missing_file(self, tmp_path: Path) -> None:
         """Test overwriting when file doesn't exist."""
         missing_file = tmp_path / "missing.bin"
 
-        tracker = PieceFileTracker([(missing_file, 10)])
         mock_writer = MagicMock()
-
-        result = _overwrite_piece_with_zeros(tracker, 10, mock_writer, dry_run=False)
+        result = _overwrite_piece_with_zeros([(missing_file, 10, 0)], mock_writer, dry_run=False)
 
         assert result is False
         mock_writer.write.assert_called()
 
-    @pytest.mark.skip("Sparse file optimization test failing - needs investigation")
-    def test_overwrite_sparse_file_optimization(self, tmp_path: Path) -> None:
-        """Test sparse file optimization for end-of-file pieces."""
-        # Create a test file with some data
-        test_file = tmp_path / "test.bin"
-        original_data = b"Hello"
-        test_file.write_bytes(original_data)
-
-        tracker = PieceFileTracker([(test_file, 5)])  # File size 5
-        tracker._offset = 3  # Overwrite from offset 3 to end (3 + 2 = 5)
+    def test_overwrite_skips_padding_files(self, tmp_path: Path) -> None:
+        """Implicit padding files should not require physical writes."""
+        padding_file = tmp_path / "_____padding_file_0"
+        real_file = tmp_path / "real.bin"
+        padding_file.write_bytes(b"pad!")
+        real_file.write_bytes(b"data")
 
         mock_writer = MagicMock()
-
-        # Test sparse file overwrite (should use truncate)
-        result = _overwrite_piece_with_zeros(tracker, 2, mock_writer, dry_run=False)
+        result = _overwrite_piece_with_zeros(
+            [(padding_file, 2, 0), (real_file, 2, 0)],
+            mock_writer,
+            dry_run=False,
+            padding_files={padding_file},
+        )
 
         assert result is True
-        mock_writer.write.assert_called()
-        # File should remain unchanged (sparse optimization)
-        assert test_file.read_bytes() == original_data
-        expected_file_size = 5
-        assert test_file.stat().st_size == expected_file_size
+        assert padding_file.read_bytes() == b"pad!"
+        assert real_file.read_bytes() == b"\x00\x00ta"
 
-        # Check that sparse optimization was used in the log
-        calls = [call[0][0] for call in mock_writer.write.call_args_list]
-        sparse_calls = [call for call in calls if "sparse file optimization" in call]
-        assert len(sparse_calls) == 1
+
+def test_resolve_file_paths_rejects_incomplete_symlink_escape(temp_dir: Path) -> None:
+    """Incomplete-file symlinks must not redirect verification outside their payload directory."""
+    payload = temp_dir / "payload"
+    payload.mkdir()
+    outside = temp_dir / "outside.bin"
+    outside.write_bytes(b"outside")
+    (payload / "incomplete.file.bin").symlink_to(outside)
+    original = payload / "file.bin"
+
+    with pytest.raises(TorrentError, match="escapes download directory"):
+        _resolve_file_paths([(original, 7)])

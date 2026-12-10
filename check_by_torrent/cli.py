@@ -38,18 +38,22 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Show what would be done without actually renaming files",
+        help="Show what would be done without renaming, deleting, or overwriting files",
     )
     parser.add_argument(
         "--restore-incomplete",
         action="store_true",
-        help="Automatically restore incomplete.$file to $file if hashes match",
+        help="Automatically restore incomplete-prefixed files to their original names if hashes match",
+    )
+    parser.add_argument(
+        "--incomplete-prefix",
+        help="Prefix used to resolve and restore incomplete files (default: --mark-incomplete value or incomplete.)",
     )
     parser.add_argument(
         "--mark-incomplete",
         nargs="?",
         const="incomplete.",
-        help="Rename corrupted files with prefix (default: incomplete.$file)",
+        help="Rename corrupted files with prefix (default: incomplete.)",
     )
     parser.add_argument(
         "--overwrite-empty-pieces",
@@ -80,6 +84,7 @@ def main() -> None:
             delete_orphans=args.delete_orphans,
             continue_on_error=args.continue_on_error,
             mark_incomplete_prefix=args.mark_incomplete,
+            incomplete_prefix=args.incomplete_prefix,
             restore_incomplete=args.restore_incomplete,
             dry_run=args.dry_run,
             no_progress=args.no_progress,

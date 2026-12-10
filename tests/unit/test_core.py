@@ -8,7 +8,6 @@ import pytest
 
 from check_by_torrent.check_by_torrent import (
     TorrentError,
-    _is_piece_at_file_end,
     _prepare_verification_context,
     calculate_total_length,
     get_files,
@@ -153,25 +152,6 @@ def test_piece_generator_with_padding(temp_dir: Path) -> None:
     assert pieces == expected_pieces
 
 
-def test_is_piece_at_file_end(temp_dir: Path) -> None:
-    """Test _is_piece_at_file_end function."""
-    test_file = temp_dir / "test.txt"
-    test_file.write_bytes(b"Hello")  # 5 bytes
-
-    # Piece at end of file
-    assert _is_piece_at_file_end(test_file, 3, 2, 5) is True  # offset 3, size 2, file size 5
-    assert _is_piece_at_file_end(test_file, 4, 1, 5) is True  # offset 4, size 1, file size 5
-    assert _is_piece_at_file_end(test_file, 5, 0, 5) is True  # offset 5, size 0, file size 5
-
-    # Piece not at end of file
-    assert _is_piece_at_file_end(test_file, 0, 2, 5) is False  # offset 0, size 2, file size 5
-    assert _is_piece_at_file_end(test_file, 1, 3, 5) is False  # offset 1, size 3, file size 5
-
-    # Missing file
-    missing_file = temp_dir / "missing.txt"
-    assert _is_piece_at_file_end(missing_file, 0, 5, 5) is False
-
-
 def test_prepare_context_display_length_excludes_padding(tmp_path: Path) -> None:
     """Verification context display length should exclude BEP47 padding bytes."""
 
@@ -204,4 +184,94 @@ def test_prepare_context_display_length_excludes_padding(tmp_path: Path) -> None
     context = _prepare_verification_context(torrent_path, None)
     assert context.total_length == len(combined)
     assert context.display_length == len(file0) + len(file1)
-    assert set(context.padding_files.keys()) == {Path("padding") / "tea" / "_____padding_file_0"}
+    assert set(context.padding_files.keys()) == {tmp_path / "padding" / "tea" / "_____padding_file_0"}
+
+
+def test_get_files_rejects_path_traversal(temp_dir: Path) -> None:
+    """Path components must not escape the download root."""
+    info = {
+        b"name": b"base",
+        b"files": [{b"path": [b"..", b"outside.bin"], b"length": 10}],
+    }
+    with pytest.raises(TorrentError, match="unsafe file path component"):
+        get_files(info, temp_dir)
+
+
+def test_get_files_rejects_absolute_path_component(temp_dir: Path) -> None:
+    """Absolute path components must not discard the download root."""
+    info = {
+        b"name": b"base",
+        b"files": [{b"path": [b"/tmp/outside.bin"], b"length": 10}],
+    }
+    with pytest.raises(TorrentError, match="unsafe file path component"):
+        get_files(info, temp_dir)
+
+
+def test_get_files_rejects_unsafe_torrent_name(temp_dir: Path) -> None:
+    """The torrent name itself is validated as a single safe component."""
+    info = {b"name": b"..", b"length": FILE_LENGTH}
+    with pytest.raises(TorrentError, match="unsafe torrent name"):
+        get_files(info, temp_dir)
+
+
+def test_pieces_generator_reads_exact_declared_file_length(temp_dir: Path) -> None:
+    """Oversized files should not move following bytes into the wrong pieces."""
+    test_file = temp_dir / "oversized.bin"
+    test_file.write_bytes(b"abcdefEXTRA")
+    info = {
+        b"name": b"oversized.bin",
+        b"piece length": 4,
+        b"length": 6,
+        b"pieces": b"",
+    }
+
+    pieces = list(pieces_generator(info, temp_dir))
+
+    assert pieces == [b"abcd", b"ef"]
+
+
+def test_pieces_generator_zero_fills_truncated_file_tail(temp_dir: Path) -> None:
+    """Truncated files should keep their declared positions in the piece stream."""
+    test_file = temp_dir / "truncated.bin"
+    test_file.write_bytes(b"ab")
+    info = {
+        b"name": b"truncated.bin",
+        b"piece length": 4,
+        b"length": 6,
+        b"pieces": b"",
+    }
+
+    pieces = list(pieces_generator(info, temp_dir))
+
+    assert pieces == [b"ab\x00\x00", b"\x00\x00"]
+
+
+def test_get_files_rejects_symlink_escaping_download_root(temp_dir: Path) -> None:
+    """Symlinks inside the payload root must not redirect verification outside it."""
+    root = temp_dir / "root"
+    root.mkdir()
+    outside = temp_dir / "outside.bin"
+    outside.write_bytes(b"outside")
+    (root / "link.bin").symlink_to(outside)
+    info = {
+        b"name": b"base",
+        b"files": [{b"path": [b"link.bin"], b"length": 7}],
+    }
+
+    with pytest.raises(TorrentError, match="escapes download directory"):
+        get_files(info, root)
+
+
+def test_pieces_generator_rejects_zero_piece_length() -> None:
+    """Piece length must be positive to avoid invalid generator behavior."""
+    info = {b"name": b"bad", b"piece length": 0, b"length": 1}
+    generator = pieces_generator(info)
+    with pytest.raises(TorrentError, match="piece length must be positive"):
+        next(generator)
+
+
+def test_get_files_rejects_negative_file_length(temp_dir: Path) -> None:
+    """Negative lengths are invalid torrent metadata."""
+    info = {b"name": b"file.bin", b"length": -1}
+    with pytest.raises(TorrentError, match="negative file length"):
+        get_files(info, temp_dir)

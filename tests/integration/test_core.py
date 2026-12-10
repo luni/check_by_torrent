@@ -225,21 +225,19 @@ def test_verify_torrent_marks_incomplete_default_prefix(
     assert file_path.with_name(f"incomplete.{file_path.name}").exists()
 
 
-def test_verify_torrent_marks_incomplete_skips_when_continue_on_error(
+def test_verify_torrent_marks_incomplete_when_continue_on_error(
     single_file_torrent: tuple[Path, Path],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """When --continue-on-error is active, files should not be renamed."""
+    """When both options are active, reporting continues and corrupted files are still renamed."""
     torrent_path, file_path = single_file_torrent
     file_path.write_bytes(b"\x00" * file_path.stat().st_size)
 
-    assert verify_torrent(str(torrent_path), file_path.parent, VerificationOptions(continue_on_error=True)) is False
+    assert verify_torrent(str(torrent_path), file_path.parent, VerificationOptions(continue_on_error=True, mark_incomplete_prefix="badcontinue.")) is False
     combined = "".join(capsys.readouterr())
-    assert "Renamed incomplete file" not in combined
-    # The file should not be renamed since continue_on_error disables marking
-    # But it might have been renamed by a previous test, so just check it wasn't renamed now
-    # (the file should still exist as the original since marking was disabled)
-    assert file_path.exists()
+    assert "Renamed incomplete file" in combined
+    assert not file_path.exists()
+    assert file_path.with_name(f"badcontinue.{file_path.name}").exists()
 
 
 def test_verify_torrent_treats_incomplete_as_present(
@@ -354,3 +352,344 @@ def test_verify_torrent_decode_error(monkeypatch: pytest.MonkeyPatch, single_fil
 
     monkeypatch.setattr(cbt.bencodepy, "decode", boom)
     assert verify_torrent(str(torrent_path), torrent_path.parent) is False
+
+
+def _write_single_file_test_torrent(tmp_path: Path, name: str, content: bytes, piece_length: int = 8) -> Path:
+    pieces = bytearray()
+    for offset in range(0, len(content), piece_length):
+        pieces.extend(hashlib.sha1(content[offset : offset + piece_length]).digest())
+    info = {
+        b"name": name.encode(),
+        b"piece length": piece_length,
+        b"length": len(content),
+        b"pieces": bytes(pieces),
+    }
+    torrent_path = tmp_path / f"{name}.torrent"
+    torrent_path.write_bytes(bencodepy.encode({b"info": info}))
+    return torrent_path
+
+
+def _write_multi_file_test_torrent(tmp_path: Path, name: str, file_names: list[str], contents: list[bytes], piece_length: int = 8) -> Path:
+    combined = b"".join(contents)
+    pieces = bytearray()
+    for offset in range(0, len(combined), piece_length):
+        pieces.extend(hashlib.sha1(combined[offset : offset + piece_length]).digest())
+    info = {
+        b"name": name.encode(),
+        b"piece length": piece_length,
+        b"files": [{b"path": [file_name.encode()], b"length": len(content)} for file_name, content in zip(file_names, contents, strict=True)],
+        b"pieces": bytes(pieces),
+    }
+    torrent_path = tmp_path / f"{name}.torrent"
+    torrent_path.write_bytes(bencodepy.encode({b"info": info}))
+    return torrent_path
+
+
+def test_verify_torrent_defaults_to_torrent_directory_single_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An omitted download path should resolve beside the torrent, not beside the process cwd."""
+    content = b"default location"
+    torrent_path = _write_single_file_test_torrent(tmp_path, "single.bin", content)
+    (tmp_path / "single.bin").write_bytes(content)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    assert verify_torrent(torrent_path, options=VerificationOptions(no_progress=True)) is True
+
+
+def test_verify_torrent_defaults_to_torrent_directory_multi_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Multi-file torrents should use the torrent-name directory beside the torrent by default."""
+    contents = [b"A" * 8, b"B" * 8]
+    torrent_path = _write_multi_file_test_torrent(tmp_path, "payload", ["file0.bin", "file1.bin"], contents)
+    payload = tmp_path / "payload"
+    payload.mkdir()
+    for file_name, content in zip(["file0.bin", "file1.bin"], contents, strict=True):
+        (payload / file_name).write_bytes(content)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    assert verify_torrent(torrent_path, options=VerificationOptions(no_progress=True)) is True
+
+
+def test_orphan_listing_defaults_to_torrent_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """Orphan mode should use the same torrent-relative default root as verification."""
+    contents = [b"A" * 8]
+    torrent_path = _write_multi_file_test_torrent(tmp_path, "payload", ["file0.bin"], contents)
+    payload = tmp_path / "payload"
+    payload.mkdir()
+    (payload / "file0.bin").write_bytes(contents[0])
+    orphan = payload / "orphan.bin"
+    orphan.write_bytes(b"orphan")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    assert verify_torrent(torrent_path, options=VerificationOptions(list_orphans=True)) is True
+    combined = "".join(capsys.readouterr())
+    assert str(orphan) in combined
+
+
+def test_missing_file_skip_keeps_piece_stream_aligned(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A missing file should not cause byte-correct following files to be reported corrupt."""
+    contents = [b"A" * 8, b"B" * 8]
+    torrent_path = _write_multi_file_test_torrent(tmp_path, "payload", ["file0.bin", "file1.bin"], contents)
+    payload = tmp_path / "download"
+    payload.mkdir()
+    file1 = payload / "file1.bin"
+    file1.write_bytes(contents[1])
+
+    result = verify_torrent(torrent_path, payload, VerificationOptions(no_progress=True, continue_on_error=True))
+
+    assert result is False
+    combined = "".join(capsys.readouterr())
+    assert "The following files are missing" in combined
+    assert "Hash mismatch at piece 1" not in combined
+    assert f"Potentially corrupted file: {file1}" not in combined
+
+
+def test_truncated_file_does_not_misalign_following_files(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A truncated file should not shift byte-correct following files into the wrong pieces."""
+    contents = [b"A" * 8, b"B" * 8, b"C" * 8]
+    torrent_path = _write_multi_file_test_torrent(tmp_path, "payload", ["file0.bin", "file1.bin", "file2.bin"], contents)
+    payload = tmp_path / "download"
+    payload.mkdir()
+    file0 = payload / "file0.bin"
+    file1 = payload / "file1.bin"
+    file2 = payload / "file2.bin"
+    file0.write_bytes(b"A" * 4)
+    file1.write_bytes(contents[1])
+    file2.write_bytes(contents[2])
+
+    result = verify_torrent(torrent_path, payload, VerificationOptions(no_progress=True, continue_on_error=True))
+
+    assert result is False
+    combined = "".join(capsys.readouterr())
+    assert "incorrect sizes" in combined
+    assert f"Potentially corrupted file: {file0}" in combined
+    assert f"Potentially corrupted file: {file1}" not in combined
+    assert f"Potentially corrupted file: {file2}" not in combined
+
+
+def test_oversized_file_does_not_misalign_following_files(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Extra bytes should be reported as a size error without corrupting the logical piece stream."""
+    contents = [b"A" * 8, b"B" * 8]
+    torrent_path = _write_multi_file_test_torrent(tmp_path, "payload", ["file0.bin", "file1.bin"], contents)
+    payload = tmp_path / "download"
+    payload.mkdir()
+    (payload / "file0.bin").write_bytes(contents[0] + b"EXTRA")
+    (payload / "file1.bin").write_bytes(contents[1])
+
+    result = verify_torrent(torrent_path, payload, VerificationOptions(no_progress=True, continue_on_error=True))
+
+    assert result is False
+    combined = "".join(capsys.readouterr())
+    assert "incorrect sizes" in combined
+    assert "Hash mismatch" not in combined
+
+
+def test_overwrite_empty_piece_repairs_correct_range(tmp_path: Path) -> None:
+    """Overwrite repair should modify the mismatched piece and preserve following valid data."""
+    expected = b"\x00" * 8 + b"ABCDEFGH"
+    torrent_path = _write_single_file_test_torrent(tmp_path, "payload.bin", expected)
+    payload = tmp_path / "download"
+    payload.mkdir()
+    payload_file = payload / "payload.bin"
+    payload_file.write_bytes(b"XXXXXXXX" + b"ABCDEFGH")
+
+    result = verify_torrent(torrent_path, payload, VerificationOptions(no_progress=True, overwrite_empty_pieces=True))
+
+    assert result is True
+    assert payload_file.read_bytes() == expected
+
+
+def test_overwrite_empty_piece_spanning_multiple_files(tmp_path: Path) -> None:
+    """Overwrite repair should use the correct logical offset in every contributing file."""
+    contents = [b"\x00" * 6, b"\x00" * 2 + b"WXYZ"]
+    torrent_path = _write_multi_file_test_torrent(tmp_path, "payload", ["file0.bin", "file1.bin"], contents)
+    payload = tmp_path / "download"
+    payload.mkdir()
+    file0 = payload / "file0.bin"
+    file1 = payload / "file1.bin"
+    file0.write_bytes(b"A" * 6)
+    file1.write_bytes(b"BBWXYZ")
+
+    result = verify_torrent(torrent_path, payload, VerificationOptions(no_progress=True, overwrite_empty_pieces=True))
+
+    assert result is True
+    assert file0.read_bytes() == b"\x00" * 6
+    assert file1.read_bytes() == b"\x00" * 2 + b"WXYZ"
+
+
+def test_overwrite_empty_piece_dry_run_does_not_modify_data(tmp_path: Path) -> None:
+    """Dry-run mode should report but not execute zero-piece overwrites."""
+    expected = b"\x00" * 8
+    torrent_path = _write_single_file_test_torrent(tmp_path, "payload.bin", expected)
+    payload = tmp_path / "download"
+    payload.mkdir()
+    payload_file = payload / "payload.bin"
+    original = b"XXXXXXXX"
+    payload_file.write_bytes(original)
+
+    result = verify_torrent(torrent_path, payload, VerificationOptions(no_progress=True, overwrite_empty_pieces=True, dry_run=True))
+
+    assert result is False
+    assert payload_file.read_bytes() == original
+
+
+def test_custom_incomplete_prefix_is_resolved_and_restored(tmp_path: Path) -> None:
+    """A custom prefix should be usable on later verification and restore runs."""
+    content = b"correct data"
+    torrent_path = _write_single_file_test_torrent(tmp_path, "file.bin", content, piece_length=16)
+    payload = tmp_path / "download"
+    payload.mkdir()
+    incomplete_file = payload / "bad.file.bin"
+    incomplete_file.write_bytes(content)
+
+    result = verify_torrent(
+        torrent_path,
+        payload,
+        VerificationOptions(no_progress=True, incomplete_prefix="bad.", restore_incomplete=True),
+    )
+
+    assert result is True
+    assert (payload / "file.bin").exists()
+    assert not incomplete_file.exists()
+
+
+def test_default_incomplete_prefix_remains_recognized_when_custom_prefix_is_supplied(tmp_path: Path) -> None:
+    """Supplying a custom prefix should not make existing default incomplete files invisible."""
+    content = b"correct data"
+    torrent_path = _write_single_file_test_torrent(tmp_path, "file.bin", content, piece_length=16)
+    payload = tmp_path / "download"
+    payload.mkdir()
+    incomplete_file = payload / "incomplete.file.bin"
+    incomplete_file.write_bytes(content)
+
+    result = verify_torrent(
+        torrent_path,
+        payload,
+        VerificationOptions(no_progress=True, mark_incomplete_prefix="bad.", restore_incomplete=True),
+    )
+
+    assert result is True
+    assert (payload / "file.bin").exists()
+    assert not incomplete_file.exists()
+
+
+def test_verify_torrent_rejects_path_separator_in_incomplete_prefix(single_file_torrent: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    """Incomplete prefixes must not be able to move renamed files outside their directory."""
+    torrent_path, file_path = single_file_torrent
+
+    assert verify_torrent(torrent_path, file_path.parent, VerificationOptions(no_progress=True, mark_incomplete_prefix="bad/")) is False
+    combined = "".join(capsys.readouterr())
+    assert "Invalid incomplete-file prefix" in combined
+
+
+def test_restore_does_not_rename_legitimate_file_that_starts_with_incomplete_prefix(tmp_path: Path) -> None:
+    """A torrent may legitimately contain a filename beginning with incomplete.; it must not be rewritten."""
+    content = b"legitimate payload"
+    torrent_path = _write_single_file_test_torrent(tmp_path, "incomplete.payload.bin", content, piece_length=32)
+    payload = tmp_path / "download"
+    payload.mkdir()
+    payload_file = payload / "incomplete.payload.bin"
+    payload_file.write_bytes(content)
+
+    assert verify_torrent(torrent_path, payload, VerificationOptions(no_progress=True, restore_incomplete=True)) is True
+    assert payload_file.exists()
+    assert not (payload / "payload.bin").exists()
+
+
+def test_overwrite_empty_final_piece_repairs_correct_range(tmp_path: Path) -> None:
+    """A zero piece at EOF should be repaired at its real offset rather than treated as empty."""
+    expected = b"ABCDEFGH" + b"\x00" * 8
+    torrent_path = _write_single_file_test_torrent(tmp_path, "payload.bin", expected)
+    payload = tmp_path / "download"
+    payload.mkdir()
+    payload_file = payload / "payload.bin"
+    payload_file.write_bytes(b"ABCDEFGH" + b"XXXXXXXX")
+
+    result = verify_torrent(torrent_path, payload, VerificationOptions(no_progress=True, overwrite_empty_pieces=True))
+
+    assert result is True
+    assert payload_file.read_bytes() == expected
+
+
+def test_overwrite_empty_piece_ignores_implicit_padding(tmp_path: Path) -> None:
+    """Padding contributions should remain implicit while real file contributions are repaired."""
+    piece_length = 8
+    combined = b"\x00" * 8
+    pieces = hashlib.sha1(combined).digest()
+    info = {
+        b"name": b"payload",
+        b"piece length": piece_length,
+        b"files": [
+            {b"path": [b"real.bin"], b"length": 6},
+            {b"path": [b"_____padding_file_0"], b"length": 2, b"attr": b"p"},
+        ],
+        b"pieces": pieces,
+    }
+    torrent_path = tmp_path / "padding.torrent"
+    torrent_path.write_bytes(bencodepy.encode({b"info": info}))
+    payload = tmp_path / "download"
+    payload.mkdir()
+    real_file = payload / "real.bin"
+    real_file.write_bytes(b"AAAAAA")
+
+    result = verify_torrent(torrent_path, payload, VerificationOptions(no_progress=True, overwrite_empty_pieces=True))
+
+    assert result is True
+    assert real_file.read_bytes() == b"\x00" * 6
+    assert not (payload / "_____padding_file_0").exists()
+
+
+def test_verify_torrent_rejects_empty_incomplete_prefix(single_file_torrent: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    """An empty prefix would make every filename look marked and must be rejected."""
+    torrent_path, file_path = single_file_torrent
+
+    assert verify_torrent(torrent_path, file_path.parent, VerificationOptions(no_progress=True, incomplete_prefix="")) is False
+    combined = "".join(capsys.readouterr())
+    assert "Invalid incomplete-file prefix" in combined
+
+
+def test_oversized_file_is_marked_incomplete_even_when_piece_hashes_match(tmp_path: Path) -> None:
+    """Incorrect file size is a verification failure even when all declared piece bytes are correct."""
+    content = b"A" * 8
+    torrent_path = _write_single_file_test_torrent(tmp_path, "file.bin", content)
+    payload = tmp_path / "download"
+    payload.mkdir()
+    payload_file = payload / "file.bin"
+    payload_file.write_bytes(content + b"EXTRA")
+
+    result = verify_torrent(torrent_path, payload, VerificationOptions(no_progress=True, mark_incomplete_prefix="bad."))
+
+    assert result is False
+    assert not payload_file.exists()
+    assert (payload / "bad.file.bin").exists()
+
+
+def test_verify_torrent_single_file_exact_file_override(tmp_path: Path) -> None:
+    """A non-directory download path remains an exact file override for single-file torrents."""
+    content = b"exact override"
+    torrent_path = _write_single_file_test_torrent(tmp_path, "original.bin", content, piece_length=16)
+    exact_file = tmp_path / "custom-name.bin"
+    exact_file.write_bytes(content)
+
+    assert verify_torrent(torrent_path, exact_file, VerificationOptions(no_progress=True)) is True
+
+
+def test_overwrite_multiple_empty_pieces_in_one_run(tmp_path: Path) -> None:
+    """Multiple zero pieces should be repairable without restarting verification."""
+    zero_piece = b"\x00" * 8
+    middle_piece = b"ABCDEFGH"
+    expected = zero_piece + middle_piece + zero_piece
+    torrent_path = _write_single_file_test_torrent(tmp_path, "payload.bin", expected)
+    payload = tmp_path / "download"
+    payload.mkdir()
+    payload_file = payload / "payload.bin"
+    payload_file.write_bytes(b"XXXXXXXX" + middle_piece + b"YYYYYYYY")
+
+    result = verify_torrent(torrent_path, payload, VerificationOptions(no_progress=True, overwrite_empty_pieces=True))
+
+    assert result is True
+    assert payload_file.read_bytes() == expected

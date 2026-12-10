@@ -1,45 +1,59 @@
 # Makefile
 
-.PHONY: all format check validate
+.PHONY: all format check validate test test-cov test-integration test-all mutation vulture complexity xenon bandit pyright fix reformat-ruff fix-ruff
 
-# Default target: runs format and check
+# Default target: runs validation and unit tests
 all: validate test
 
 # Format the code using ruff
 format:
-	ruff format --check --diff .
+	uv run ruff format --check --diff .
 
 reformat-ruff:
-	ruff format .
+	uv run ruff format .
 
 # Check the code using ruff
 check:
-	ruff check .
+	uv run ruff check .
 
 fix-ruff:
-	ruff check . --fix
+	uv run ruff check . --fix
 
 fix: reformat-ruff fix-ruff
 	@echo "Updated code."
 
 test:
-	pytest
+	uv run pytest tests/unit
+
+test-cov:
+	uv run pytest tests/unit --cov --cov-report=xml --cov-report=term-missing
+
+test-integration:
+	uv run pytest tests/integration -v --no-cov --timeout=120
+
+test-all:
+	uv run pytest
+
+# Mutation testing (mutates check_by_torrent/, runs the unit suite per mutant)
+mutation:
+	uv run mutmut run
+	uv run mutmut results
 
 vulture:
-	vulture . --exclude .venv,migrations,tests --make-whitelist
+	uv run vulture . --exclude .venv,migrations,tests,mutants --make-whitelist
 
 complexity:
-	radon cc . -a -nc
+	uv run radon cc . -a -nc -i mutants
 
 xenon:
-	xenon -b D -m B -a B .
+	uv run xenon -b D -m B -a B -i mutants .
 
 bandit:
-	bandit -c pyproject.toml -r .
+	uv run bandit -c pyproject.toml -r .
 
 pyright:
-	pyright
+	uv run pyright
 
 # Validate the code (format + check)
-validate: format check complexity bandit pyright vulture
+validate: format check complexity xenon bandit pyright vulture
 	@echo "Validation passed. Your code is ready to push."

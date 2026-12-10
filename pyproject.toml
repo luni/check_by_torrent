@@ -20,6 +20,7 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Operating System :: OS Independent",
 ]
 dependencies = [
@@ -33,9 +34,12 @@ dev = [
     "ruff>=0.13.3",
     "pytest>=8.0.0",
     "pytest-cov>=4.0.0",
+    "pytest-timeout>=2.3.0",
     "pyright>=1.1.407",
+    "radon>=6.0.1",
     "vulture>=2.14",
     "xenon>=0.9.3",
+    "mutmut>=3.8",
 ]
 
 
@@ -84,18 +88,28 @@ dev = [
     "pyright>=1.1.407",
     "vulture>=2.14",
     "xenon>=0.9.3",
+    "radon>=6.0.1",
+    "mutmut>=3.8",
+    "pytest-timeout>=2.3.0",
 ]
 
+
+[tool.mutmut]
+source_paths = ["check_by_torrent/"]
+pytest_add_cli_args_test_selection = ["tests/unit"]
+pytest_add_cli_args = ["-x", "-q", "--timeout=60", "--no-cov"]
+on_dependency_change = "rerun"
+
 [tool.pyright]
-exclude = ["**/__pycache__", "**/node_modules", "**/dist", "**/build", "**/venv", "**/.venv", "**/tests"]
+exclude = ["**/__pycache__", "**/node_modules", "**/dist", "**/build", "**/venv", "**/.venv", "**/tests", "**/mutants"]
 
 [tool.bandit]
-exclude_dirs = [".venv", "tests"]
+exclude_dirs = [".venv", "tests", "mutants"]
 skips = ["B324"]  # SHA1 is mandated by the torrent spec
 
 
 [tool.vulture]
-exclude = ["dist", "build", "venv", ".venv", "tests"]
+exclude = ["dist", "build", "venv", ".venv", "tests", "mutants"]
 ignore_decorators = ["@app.route", "@require_*"]
 ignore_names = ["visit_*", "do_*"]
 # make_whitelist = true
@@ -110,11 +124,12 @@ Homepage = "https://github.com/luni/check-by-torrent"
 
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
 addopts = [
     "--import-mode=importlib",
     "--cov=check_by_torrent",
     "--cov-report=term-missing",
     "--cov-report=xml",
-    "--cov-fail-under=88",
+    "--cov-fail-under=95",
 ]
 pythonpath = ["."]

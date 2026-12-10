@@ -188,6 +188,75 @@ def test_cli_restore_incomplete_flag() -> None:
     )
 
 
+def test_cli_incomplete_prefix_flag() -> None:
+    """--incomplete-prefix should forward the custom resolution prefix to verifier."""
+    with patch(
+        "sys.argv",
+        ["check-by-torrent", "test.torrent", "--restore-incomplete", "--incomplete-prefix", "bad."],
+    ):
+        with patch("check_by_torrent.cli.Path.exists", return_value=True):
+            with patch("check_by_torrent.cli.verify_torrent") as mock_verify:
+                mock_verify.return_value = True
+                with patch("sys.exit", side_effect=SystemExit(0)):
+                    with pytest.raises(SystemExit):
+                        main()
+
+    mock_verify.assert_called_once_with(
+        Path("test.torrent"),
+        None,
+        options=VerificationOptions(
+            list_orphans=False,
+            delete_orphans=False,
+            continue_on_error=False,
+            mark_incomplete_prefix=None,
+            incomplete_prefix="bad.",
+            restore_incomplete=True,
+        ),
+    )
+
+
+def test_cli_forwards_all_verification_flags() -> None:
+    """All behavior-changing CLI flags should reach VerificationOptions exactly."""
+    argv = [
+        "check-by-torrent",
+        "test.torrent",
+        "/custom/path",
+        "--list-orphans",
+        "--continue-on-error",
+        "--mark-incomplete",
+        "bad.",
+        "--restore-incomplete",
+        "--dry-run",
+        "--no-progress",
+        "--overwrite-empty-pieces",
+        "--incomplete-prefix",
+        "part.",
+    ]
+    with patch("sys.argv", argv):
+        with patch("check_by_torrent.cli.Path.exists", return_value=True):
+            with patch("check_by_torrent.cli.verify_torrent") as mock_verify:
+                mock_verify.return_value = True
+                with patch("sys.exit", side_effect=SystemExit(0)):
+                    with pytest.raises(SystemExit):
+                        main()
+
+    mock_verify.assert_called_once_with(
+        Path("test.torrent"),
+        Path("/custom/path"),
+        options=VerificationOptions(
+            list_orphans=True,
+            delete_orphans=False,
+            continue_on_error=True,
+            mark_incomplete_prefix="bad.",
+            restore_incomplete=True,
+            dry_run=True,
+            no_progress=True,
+            overwrite_empty_pieces=True,
+            incomplete_prefix="part.",
+        ),
+    )
+
+
 def test_module_entrypoint_invokes_cli_main(monkeypatch: pytest.MonkeyPatch) -> None:
     """Running `python -m check_by_torrent` should delegate to the CLI main."""
     called = False

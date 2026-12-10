@@ -16,7 +16,7 @@ import pytest
 # and are required for the test environment to work correctly
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def temp_dir() -> Generator[Path, None, None]:
     """Create and clean up a temporary directory for tests."""
     temp_dir = Path(tempfile.mkdtemp(prefix="check_by_torrent_test_"))

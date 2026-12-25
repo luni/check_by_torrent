@@ -154,44 +154,67 @@ impl FileCache {
     }
 }
 
-/// Read-only handles for every payload file, indexed by file index. Shared
-/// immutably across workers; `File` positioned reads take `&self`.
-pub struct SharedFiles {
-    handles: Vec<Option<File>>,
+/// Number of payload-file handles the shared cache keeps open. Bounded
+/// well below common per-process descriptor limits (256 on macOS): big
+/// multi-file torrents must not fail verification just because the
+/// metadata lists more files than the limit allows.
+const SHARED_HANDLE_CACHE_LIMIT: usize = 128;
+
+/// Bounded lazy cache of read-only payload handles shared across workers.
+/// Files open on first use; eviction drops the cache's `Arc` while a
+/// reader still using its own clone keeps the file alive. Poisoning is
+/// non-fatal: cache operations never leave inconsistent state behind.
+pub struct SharedFileCache {
+    inner: std::sync::Mutex<CacheInner>,
+    flags: i32,
 }
 
-impl SharedFiles {
-    /// Open all present payload files. `custom_flags` lets callers add
-    /// platform-specific open flags (e.g. O_DIRECT).
-    pub fn open(
-        files: &[PayloadFile],
-        resolved: &[ResolvedFile],
-        custom_flags: i32,
-    ) -> Result<Self> {
-        let mut handles = Vec::with_capacity(files.len());
-        for (file, rf) in files.iter().zip(resolved.iter()) {
-            let handle = match (file.kind, rf.state) {
-                (EntryKind::Payload, FileState::Present | FileState::Substituted) => {
-                    Some(open_with_flags(&rf.path, custom_flags).map_err(|source| {
-                        if custom_flags != 0 && is_unsupported(&source) {
-                            TorsumError::Unsupported(format!(
-                                "requested I/O mode is not supported for {}: {source}",
-                                rf.path.display()
-                            ))
-                        } else {
-                            TorsumError::read(&rf.path, source)
-                        }
-                    })?)
-                }
-                _ => None,
-            };
-            handles.push(handle);
+struct CacheInner {
+    files: HashMap<usize, Arc<File>>,
+    order: std::collections::VecDeque<usize>,
+}
+
+impl SharedFileCache {
+    fn new(flags: i32) -> Self {
+        Self {
+            inner: std::sync::Mutex::new(CacheInner {
+                files: HashMap::new(),
+                order: std::collections::VecDeque::new(),
+            }),
+            flags,
         }
-        Ok(Self { handles })
     }
 
-    pub fn get(&self, index: usize) -> Option<&File> {
-        self.handles.get(index).and_then(Option::as_ref)
+    fn get(&self, index: usize, path: &Path) -> Result<Arc<File>> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(file) = inner.files.get(&index) {
+            let file = file.clone();
+            if let Some(pos) = inner.order.iter().position(|i| *i == index) {
+                if let Some(i) = inner.order.remove(pos) {
+                    inner.order.push_back(i);
+                }
+            }
+            return Ok(file);
+        }
+        let file = Arc::new(open_with_flags(path, self.flags).map_err(|source| {
+            if self.flags != 0 && is_unsupported(&source) {
+                TorsumError::Unsupported(format!(
+                    "requested I/O mode is not supported for {}: {source}",
+                    path.display()
+                ))
+            } else {
+                TorsumError::read(path, source)
+            }
+        })?);
+        while inner.files.len() >= SHARED_HANDLE_CACHE_LIMIT {
+            let Some(oldest) = inner.order.pop_front() else {
+                break;
+            };
+            inner.files.remove(&oldest);
+        }
+        inner.files.insert(index, file.clone());
+        inner.order.push_back(index);
+        Ok(file)
     }
 }
 
@@ -267,38 +290,45 @@ impl Default for PieceHasher {
 /// Shared metadata every read-mode worker needs.
 pub struct WorkerContext {
     pub files: Arc<Vec<WorkerFile>>,
+    cache: SharedFileCache,
     pub piece_length: u64,
     pub total_length: u64,
 }
 
-/// Per-file worker view: read handle plus how to feed its bytes.
+/// Per-file worker view: identity plus how to feed its bytes.
 pub struct WorkerFile {
     pub kind: EntryKind,
     pub state: FileState,
     pub path: PathBuf,
-    pub handle: Option<File>,
 }
 
 impl WorkerContext {
     pub fn new(input: &EngineInput<'_>, custom_flags: i32) -> Result<Self> {
-        let files = SharedFiles::open(input.files, input.resolved, custom_flags)?;
         let files = input
             .files
             .iter()
             .zip(input.resolved.iter())
-            .zip(files.handles)
-            .map(|((f, rf), handle)| WorkerFile {
+            .map(|(f, rf)| WorkerFile {
                 kind: f.kind,
                 state: rf.state,
                 path: rf.path.clone(),
-                handle,
             })
             .collect();
         Ok(Self {
             files: Arc::new(files),
+            cache: SharedFileCache::new(custom_flags),
             piece_length: input.piece_length,
             total_length: input.total_length,
         })
+    }
+
+    /// Open (or reuse) the read handle for a payload file, bounded by the
+    /// shared cache. Errors surface here rather than at engine construction
+    /// so one unreadable file does not abort hashing of unrelated pieces
+    /// before they are even reached.
+    pub fn handle(&self, file_index: usize) -> Result<Arc<File>> {
+        let file = &self.files[file_index];
+        self.cache.get(file_index, &file.path)
     }
 
     /// Whether a contribution's bytes come from disk (true) or are

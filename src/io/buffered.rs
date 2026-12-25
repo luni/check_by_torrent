@@ -3,7 +3,7 @@
 //! ordered and sequential; backpressure comes from the buffer pool.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -33,6 +33,7 @@ pub struct BufferedEngine {
     dispatcher: Dispatcher,
     reader: Option<JoinHandle<()>>,
     workers: Vec<JoinHandle<()>>,
+    shutdown: Arc<AtomicBool>,
 }
 
 impl BufferedEngine {
@@ -68,11 +69,15 @@ impl BufferedEngine {
             }));
         }
 
+        let shutdown = Arc::new(AtomicBool::new(false));
         let reader = {
             let ctx = ctx.clone();
-            let live = live.clone();
+            let signals = Signals {
+                live: live.clone(),
+                shutdown: shutdown.clone(),
+            };
             thread::spawn(move || {
-                reader_thread(task_rx, worker_txs, res_tx, pool_rx, pool_tx, ctx, live);
+                reader_thread(task_rx, worker_txs, res_tx, pool_rx, pool_tx, ctx, signals);
             })
         };
 
@@ -82,6 +87,7 @@ impl BufferedEngine {
             dispatcher: Dispatcher::new(input, jobs * 2),
             reader: Some(reader),
             workers,
+            shutdown,
         })
     }
 }
@@ -116,6 +122,10 @@ impl BufferedEngine {
 
 impl Drop for BufferedEngine {
     fn drop(&mut self) {
+        // Signal shutdown before joining: if a panicked worker took its
+        // pooled buffers to the grave, the reader could otherwise wait
+        // for them forever and the join below would never return.
+        self.shutdown.store(true, Ordering::SeqCst);
         drop(self.task_tx.take());
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
@@ -140,6 +150,13 @@ impl Drop for WorkerGuard {
 /// into pooled buffers and forwards byte/zero messages to the piece's
 /// assigned worker. Errors become `Fail` messages routed the same way so
 /// every dispatched task produces exactly one result.
+/// Signals shared between engine, reader and workers: worker liveness
+/// for panic detection, shutdown for a drop-time stop.
+struct Signals {
+    live: Arc<AtomicUsize>,
+    shutdown: Arc<AtomicBool>,
+}
+
 fn reader_thread(
     task_rx: Receiver<Task>,
     worker_txs: Vec<Sender<WMsg>>,
@@ -147,7 +164,7 @@ fn reader_thread(
     pool_rx: Receiver<Vec<u8>>,
     pool_tx: Sender<Vec<u8>>,
     ctx: Arc<WorkerContext>,
-    live: Arc<AtomicUsize>,
+    signals: Signals,
 ) {
     let mut cache = FileCache::new(HANDLE_CACHE_LIMIT);
     'outer: while let Ok(task) = task_rx.recv() {
@@ -187,7 +204,9 @@ fn reader_thread(
                 // instead of blocking here forever - the coordinator's
                 // liveness check turns the lost piece into an error.
                 let mut buf = loop {
-                    if live.load(Ordering::SeqCst) == 0 {
+                    if signals.live.load(Ordering::SeqCst) == 0
+                        || signals.shutdown.load(Ordering::SeqCst)
+                    {
                         break 'outer;
                     }
                     match pool_rx.recv_timeout(Duration::from_millis(50)) {

@@ -94,14 +94,12 @@ impl PieceWorker for PositionedWorker {
                 continue;
             }
             let file = &self.ctx.files[c.file_index];
-            let handle = file.handle.as_ref().ok_or_else(|| {
-                TorsumError::Operation(format!("no open handle for {}", file.path.display()))
-            })?;
+            let handle = self.ctx.handle(c.file_index)?;
             let path = file.path.clone();
             feed_positioned(
                 &mut self.hasher,
                 &mut self.buf,
-                handle,
+                &handle,
                 c.file_offset,
                 c.len,
                 &path,
@@ -214,11 +212,9 @@ impl PieceWorker for MmapWorker {
                 continue;
             }
             let file = &self.ctx.files[c.file_index];
-            let handle = file.handle.as_ref().ok_or_else(|| {
-                TorsumError::Operation(format!("no open handle for {}", file.path.display()))
-            })?;
+            let handle = self.ctx.handle(c.file_index)?;
             let path = file.path.clone();
-            feed_mapped(&mut self.hasher, handle, c.file_offset, c.len, &path)?;
+            feed_mapped(&mut self.hasher, &handle, c.file_offset, c.len, &path)?;
         }
         Ok(self.hasher.finish())
     }
@@ -333,14 +329,12 @@ impl PieceWorker for DirectWorker {
                 continue;
             }
             let file = &self.ctx.files[c.file_index];
-            let handle = file.handle.as_ref().ok_or_else(|| {
-                TorsumError::Operation(format!("no open handle for {}", file.path.display()))
-            })?;
+            let handle = self.ctx.handle(c.file_index)?;
             let path = file.path.clone();
             feed_direct(
                 &mut self.hasher,
                 &mut self.bounce,
-                handle,
+                &handle,
                 c.file_offset,
                 c.len,
                 &path,

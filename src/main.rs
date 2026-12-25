@@ -39,10 +39,10 @@ fn run(cli: Cli) -> ExitCode {
     let mut reporter: Box<dyn Reporter> = if orphan_mode || cli.no_progress {
         Box::new(PlainReporter::new())
     } else {
-        let desc = format!(
-            "Verifying {}",
-            &ctx.meta.name[..ctx.meta.name.len().min(30)]
-        );
+        // Byte-slicing a multi-byte UTF-8 name mid-character would
+        // panic, so truncate by chars instead.
+        let truncated: String = ctx.meta.name.chars().take(30).collect();
+        let desc = format!("Verifying {truncated}");
         Box::new(BarReporter::new(ctx.meta.display_length, &desc))
     };
 

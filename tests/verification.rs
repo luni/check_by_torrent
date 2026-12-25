@@ -350,3 +350,42 @@ fn missing_torrent_file_exits_1() {
     assert_eq!(out.code, 1);
     assert!(out.stderr.contains("not found"));
 }
+
+#[test]
+fn multibyte_torrent_name_does_not_panic() {
+    // The progress description truncates the torrent name to 30 characters;
+    // byte-oriented slicing used to panic mid-codepoint for long UTF-8 names.
+    let tmp = tmpdir();
+    // 10 ascii bytes + 10x3-byte chars = 40 bytes: byte 30 sits mid-character.
+    let name = format!("aaaaaaaaaa{}", "あ".repeat(10));
+    let content = b"multibyte".to_vec();
+    let (torrent, _payload) = single_file(tmp.path(), &name, &content, PIECE);
+    // No --no-progress: the bar path is where the truncation happens.
+    let out = torsum(tmp.path(), [torrent.to_str().unwrap()]);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+}
+
+#[test]
+fn many_files_verify_with_bounded_handle_cache() {
+    // More payload files than the shared handle cache holds: verification
+    // must reopen/evict instead of failing on descriptor exhaustion.
+    let tmp = tmpdir();
+    let entries: Vec<MultiEntry> = (0..150)
+        .map(|i| MultiEntry::file(&["sub", &format!("file{i:03}.bin")], vec![b'x'; 100]))
+        .collect();
+    let (torrent, _root) = multi_file(tmp.path(), "data", &entries, PIECE);
+    for mode in ["parallel", "mmap"] {
+        let out = torsum(
+            tmp.path(),
+            [
+                torrent.to_str().unwrap(),
+                "--no-progress",
+                "--io-mode",
+                mode,
+                "--jobs",
+                "4",
+            ],
+        );
+        assert_eq!(out.code, 0, "{mode} stderr: {}", out.stderr);
+    }
+}

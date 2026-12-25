@@ -661,8 +661,10 @@ fn update_current_file(
         .last()
         .cloned()
         .unwrap_or_default();
-    if name.len() > MAX_DISPLAY_FILENAME_LENGTH {
-        name = format!("{}...", &name[..MAX_DISPLAY_FILENAME_LENGTH]);
+    if name.chars().count() > MAX_DISPLAY_FILENAME_LENGTH {
+        // Byte-slicing would panic mid-codepoint on multi-byte names.
+        let truncated: String = name.chars().take(MAX_DISPLAY_FILENAME_LENGTH).collect();
+        name = format!("{truncated}...");
     }
     reporter.set_current_file(&name);
 }

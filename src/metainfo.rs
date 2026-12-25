@@ -246,9 +246,30 @@ fn parse_file_list(entries: &[Value]) -> Result<Vec<FileSpec>> {
 /// Reject duplicate real paths, file/directory prefix conflicts and
 /// real/padding collisions. Identical virtual padding paths are allowed.
 fn check_path_conflicts(files: &[FileSpec]) -> Result<()> {
-    let mut ordered: Vec<(&Vec<String>, EntryKind)> =
-        files.iter().map(|f| (&f.components, f.kind)).collect();
+    check_conflicts_in(files.iter().map(|f| (&f.components, f.kind)), false)?;
+    // Case-insensitive filesystems (APFS, NTFS, default macOS/Windows
+    // setups) cannot hold two files whose names differ only in case, and
+    // Unicode-fold mismatches mean the check is best-effort rather than
+    // exact. Without it both entries resolve to one on-disk file and
+    // verification would compare overlapping data.
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let folded: Vec<Vec<String>> = files
+            .iter()
+            .map(|f| f.components.iter().map(|c| c.to_lowercase()).collect())
+            .collect();
+        check_conflicts_in(folded.iter().zip(files.iter().map(|f| f.kind)), true)?;
+    }
+    Ok(())
+}
+
+fn check_conflicts_in<'a>(
+    entries: impl Iterator<Item = (&'a Vec<String>, EntryKind)>,
+    case_folded: bool,
+) -> Result<()> {
+    let mut ordered: Vec<(&Vec<String>, EntryKind)> = entries.collect();
     ordered.sort();
+    let what = if case_folded { "case-insensitive " } else { "" };
     for pair in ordered.windows(2) {
         let (a, kind_a) = pair[0];
         let (b, kind_b) = pair[1];
@@ -257,14 +278,15 @@ fn check_path_conflicts(files: &[FileSpec]) -> Result<()> {
                 continue;
             }
             return Err(TorsumError::invalid_info(format!(
-                "conflicting file path: {}",
+                "conflicting {what}file path: {}",
                 b.join("/")
             )));
         }
         if b.starts_with(a) {
             return Err(TorsumError::invalid_info(format!(
-                "file path {} conflicts with directory {}",
+                "file path {} conflicts with {}directory {}",
                 b.join("/"),
+                what,
                 a.join("/")
             )));
         }
@@ -346,5 +368,23 @@ mod tests {
         );
         let meta = parse_metainfo(&padding_dup).unwrap();
         assert_eq!(meta.files.len(), 3);
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn case_variant_paths_conflict_on_case_insensitive_platforms() {
+        let files = vec![
+            FileSpec {
+                components: vec!["File.bin".to_string()],
+                length: 1,
+                kind: EntryKind::Payload,
+            },
+            FileSpec {
+                components: vec!["file.bin".to_string()],
+                length: 1,
+                kind: EntryKind::Payload,
+            },
+        ];
+        assert!(check_path_conflicts(&files).is_err());
     }
 }

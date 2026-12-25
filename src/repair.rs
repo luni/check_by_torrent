@@ -117,7 +117,15 @@ pub fn write_zero_contributions(
 }
 
 fn write_zeros(path: &Path, offset: u64, len: u64) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).open(path)?;
+    let mut options = OpenOptions::new();
+    options.write(true);
+    // O_NOFOLLOW closes the symlink-swap window between preflight and open.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = options.open(path)?;
     file.seek(SeekFrom::Start(offset))?;
     let zeros = vec![0u8; ZERO_CHUNK.min(len.max(1) as usize)];
     let mut remaining = len;
@@ -237,8 +245,11 @@ fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     let to_c = CString::new(to.as_os_str().as_bytes())
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     // SAFETY: both pointers reference valid NUL-terminated path strings.
+    // The raw syscall keeps this working under musl, which has no
+    // renameat2 libc wrapper.
     let rc = unsafe {
-        libc::renameat2(
+        libc::syscall(
+            libc::SYS_renameat2,
             libc::AT_FDCWD,
             from_c.as_ptr(),
             libc::AT_FDCWD,

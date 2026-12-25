@@ -236,13 +236,15 @@ impl WorkerPool {
     /// failed piece's range).
     fn quiesce_inner(&mut self) -> Result<()> {
         let workers = &self.workers;
-        let alive = move || workers.iter().any(|h| !h.is_finished());
+        // `all`, not `any`: a single dead worker loses its in-flight task
+        // forever, so `received` can never reach `dispatched`.
+        let alive = move || workers.iter().all(|h| !h.is_finished());
         self.dispatcher.drain(&self.res_rx, &alive)
     }
 
     pub fn digest(&mut self, index: usize) -> Result<Digest> {
         let workers = &self.workers;
-        let alive = move || workers.iter().any(|h| !h.is_finished());
+        let alive = move || workers.iter().all(|h| !h.is_finished());
         let tx = self.task_tx().clone();
         self.dispatcher.digest(index, &tx, &self.res_rx, &alive)
     }

@@ -227,6 +227,13 @@ impl PieceHasher {
         self.hasher.update(data);
     }
 
+    /// Drop any partial piece state so the next hash starts empty.
+    /// Called at the start of every piece: a piece that failed mid-way
+    /// must not leak bytes into the next digest.
+    pub fn reset(&mut self) {
+        self.hasher = Sha1::new();
+    }
+
     pub fn finish(&mut self) -> Digest {
         self.hasher.finalize_reset().into()
     }

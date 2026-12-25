@@ -78,24 +78,29 @@ impl BufferedEngine {
 
 impl PieceEngine for BufferedEngine {
     fn digest(&mut self, index: usize, _contributions: &[Contribution]) -> Result<Digest> {
-        let reader = &self.reader;
-        let workers = &self.workers;
-        let alive = move || {
-            reader.as_ref().map(|h| !h.is_finished()).unwrap_or(false)
-                || workers.iter().any(|h| !h.is_finished())
-        };
         let tx = self.task_tx.as_ref().expect("engine active").clone();
+        let alive = Self::alive_check(&self.reader, &self.workers);
         self.dispatcher.digest(index, &tx, &self.res_rx, &alive)
     }
 
     fn quiesce(&mut self) -> Result<()> {
-        let reader = &self.reader;
-        let workers = &self.workers;
-        let alive = move || {
-            reader.as_ref().map(|h| !h.is_finished()).unwrap_or(false)
-                || workers.iter().any(|h| !h.is_finished())
-        };
+        let alive = Self::alive_check(&self.reader, &self.workers);
         self.dispatcher.drain(&self.res_rx, &alive)
+    }
+}
+
+impl BufferedEngine {
+    /// Liveness for the dispatcher: `all`, not `any`. A dead reader or
+    /// dead worker loses its in-flight task forever, so `received` can
+    /// never reach `dispatched` and the coordinator must stop waiting.
+    fn alive_check<'a>(
+        reader: &'a Option<JoinHandle<()>>,
+        workers: &'a [JoinHandle<()>],
+    ) -> impl Fn() -> bool + 'a {
+        move || {
+            reader.as_ref().map(|h| !h.is_finished()).unwrap_or(false)
+                && workers.iter().all(|h| !h.is_finished())
+        }
     }
 }
 

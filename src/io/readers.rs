@@ -84,6 +84,7 @@ fn feed_positioned(
 
 impl PieceWorker for PositionedWorker {
     fn hash(&mut self, task: &Task) -> Result<Digest> {
+        self.hasher.reset();
         for c in task.contributions.iter() {
             if c.len == 0 {
                 continue;
@@ -203,6 +204,7 @@ fn feed_mapped(
 
 impl PieceWorker for MmapWorker {
     fn hash(&mut self, task: &Task) -> Result<Digest> {
+        self.hasher.reset();
         for c in task.contributions.iter() {
             if c.len == 0 {
                 continue;
@@ -321,6 +323,7 @@ fn feed_direct(
 #[cfg(target_os = "linux")]
 impl PieceWorker for DirectWorker {
     fn hash(&mut self, task: &Task) -> Result<Digest> {
+        self.hasher.reset();
         for c in task.contributions.iter() {
             if c.len == 0 {
                 continue;

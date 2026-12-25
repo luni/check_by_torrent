@@ -9,6 +9,8 @@ repository = "https://github.com/luni/torsum"
 homepage = "https://github.com/luni/torsum"
 readme = "README.md"
 keywords = ["torrent", "checksum", "integrity", "verification", "sha1"]
+# tests/data must ship: packaged integration tests use the fixtures.
+exclude = ["/.github", "/benchmarks", "/examples", "/scripts"]
 
 [dependencies]
 clap = { version = "4.5.7", features = ["derive"] }
@@ -18,7 +20,7 @@ memmap2 = "0.9.11"
 sha1 = "0.11.0"
 thiserror = "=2.0.21"
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "=0.2.191"
 
 [dev-dependencies]

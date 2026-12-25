@@ -114,9 +114,10 @@ existing file.
 
 Replace `check-by-torrent` with `torsum`; the flag surface is compatible.
 The Python release is preserved on the `python-legacy` branch and is no
-longer updated. Output and exit codes match the Python tool; the
-remaining deliberate differences are hardening, verified by differential
-testing:
+longer updated. Output and exit codes match the Python tool (orphan
+listings are sorted deterministically rather than in filesystem order);
+the remaining deliberate differences are hardening, verified by
+differential testing:
 
 - the orphan scan never deletes incomplete-prefixed variants of payload
   files or numbered collision renames (Python deletes them as orphans),

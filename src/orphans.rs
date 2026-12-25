@@ -54,11 +54,6 @@ pub fn run_orphan_mode(
         return Ok(false);
     }
 
-    reporter.message(&format!(
-        "Scanning for orphaned files in: {}",
-        root.display()
-    ));
-
     let protected = protected_paths(ctx, torrent_path, prefixes);
     let report = scan(root, &protected, prefixes, reporter)?;
     if !report.complete {

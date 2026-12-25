@@ -119,7 +119,8 @@ remaining deliberate differences are hardening, verified by differential
 testing:
 
 - the orphan scan never deletes incomplete-prefixed variants of payload
-  files or numbered collision renames (Python deletes them as orphans)
+  files or numbered collision renames (Python deletes them as orphans),
+  and lists symlinks as ambiguous instead of deleting them
 - zero-piece repair refuses hard-linked files instead of corrupting
   every linked copy, and never follows symlinks
 - non-regular files (directories, fifos) are rejected before hashing

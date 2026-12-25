@@ -20,8 +20,6 @@ Known intentional divergences are normalized away:
 - scenarios combining incomplete variants with orphan scans are skipped
   (torsum protects the variants, python orphans them)
 """
-#!/usr/bin/env python3
-"""Extended axes: single-file torrents, custom prefixes, nested paths."""
 import hashlib, os, random, subprocess, sys, tempfile
 
 RUST = os.environ.get('TORSUM_BIN', os.path.join(os.path.dirname(__file__), '..', 'target', 'release', 'torsum'))

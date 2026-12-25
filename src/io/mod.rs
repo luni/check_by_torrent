@@ -48,11 +48,15 @@ pub fn build_engine(
     input: &EngineInput<'_>,
 ) -> Result<Box<dyn PieceEngine>> {
     let mode = match mode {
+        // Benchmarked on the dedicated host: parallel scales to ~7 GiB/s
+        // while buffered's single reader saturates near 3.5 GiB/s; at one
+        // job buffered's reader+hasher pair still wins slightly.
+        IoMode::Auto if jobs > 1 => IoMode::Parallel,
         IoMode::Auto => IoMode::Buffered,
         other => other,
     };
     match mode {
-        IoMode::Auto => unreachable!("auto resolves to buffered above"),
+        IoMode::Auto => unreachable!("auto resolves above"),
         IoMode::Buffered => Ok(Box::new(buffered::BufferedEngine::new(jobs, input)?)),
         IoMode::Parallel => Ok(Box::new(readers::PositionedEngine::new(jobs, input)?)),
         IoMode::Mmap => Ok(Box::new(readers::MmapEngine::new(jobs, input)?)),

@@ -11,7 +11,7 @@ pub const MAX_JOBS: usize = 512;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum IoMode {
-    /// Select the default reader (currently buffered).
+    /// Select the default reader (parallel for --jobs > 1, else buffered).
     Auto,
     /// One sequential reader feeding bounded buffers to hash workers.
     Buffered,

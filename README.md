@@ -70,7 +70,7 @@ worker count (default: available cores).
 
 | mode | behavior |
 |---|---|
-| `auto` | resolves to `buffered` (default) |
+| `auto` | `parallel` when `--jobs > 1`, `buffered` for `--jobs 1` |
 | `buffered` | one sequential reader fills a bounded buffer pool, `jobs` workers hash |
 | `parallel` | every worker performs its own positioned reads |
 | `mmap` | workers hash bounded read-only memory-mapped windows |
@@ -79,7 +79,9 @@ worker count (default: available cores).
 Results are always committed in piece order with bounded lookahead, so the
 modes are interchangeable; pick the fastest on your storage. If a mode is
 unsupported on the platform or filesystem, `torsum` fails with a clear
-error instead of silently degrading.
+error instead of silently degrading. `parallel`, `mmap` and `direct` open
+every payload file at engine start; on torrents with very many files,
+`buffered`'s lazy bounded handle cache is the safer choice.
 
 ### Mutation flags and safety
 

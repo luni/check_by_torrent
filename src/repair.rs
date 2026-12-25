@@ -37,7 +37,7 @@ pub fn zero_piece_digest(len: u64, cache: &mut HashMap<u64, [u8; SHA1_LEN]>) -> 
 
 /// Check that `path` is safe to overwrite: exists, regular file, not a
 /// symlink, not hard-linked. Returns a human-readable reason on failure.
-fn preflight_overwrite(path: &Path) -> std::result::Result<u64, String> {
+fn preflight_overwrite(path: &Path) -> std::result::Result<(), String> {
     let meta =
         fs::symlink_metadata(path).map_err(|e| format!("cannot access {}: {e}", path.display()))?;
     if meta.file_type().is_symlink() {
@@ -59,7 +59,7 @@ fn preflight_overwrite(path: &Path) -> std::result::Result<u64, String> {
             ));
         }
     }
-    Ok(meta.len())
+    Ok(())
 }
 
 /// Write zeros over every real contribution of a piece. Returns false if any
@@ -71,14 +71,14 @@ pub fn write_zero_contributions(
     reporter: &mut dyn Reporter,
 ) -> bool {
     // Preflight every target before the first write.
-    let mut targets: Vec<(&Contribution, &Path, u64)> = Vec::new();
+    let mut targets: Vec<(&Contribution, &Path)> = Vec::new();
     for c in contributions {
         if c.len == 0 || c.kind != crate::metainfo::EntryKind::Payload {
             continue;
         }
         let file = &resolved[c.file_index];
         match preflight_overwrite(&file.path) {
-            Ok(actual_len) => targets.push((c, &file.path, actual_len)),
+            Ok(()) => targets.push((c, &file.path)),
             Err(reason) => {
                 reporter.message(&reason);
                 return false;
@@ -87,11 +87,10 @@ pub fn write_zero_contributions(
     }
 
     let mut success = true;
-    for (c, path, actual_len) in targets {
-        // A contribution entirely past EOF already reads back as zeros.
-        if c.file_offset >= actual_len {
-            continue;
-        }
+    for (c, path) in targets {
+        // Writes cover the full contribution even past EOF: extending the
+        // file with zeros is what restores the declared size for files
+        // whose tail is missing (python parity), and holes stay sparse.
         if dry_run {
             reporter.message(&format!(
                 "Would overwrite {} bytes at offset {} in {} with zeros",

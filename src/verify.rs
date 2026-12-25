@@ -324,6 +324,10 @@ pub fn verify_prepared(
     // that caused it - the check would only ever fire spuriously after
     // a hash-mismatch abort.
 
+    // The final size re-check is deliberately silent: initial mismatches
+    // were already reported, and python has no equivalent output. It is
+    // still load-bearing for the exit code - without it a file whose tail
+    // reads back as zeros would pass hashing despite the wrong size.
     let final_mismatches = collect_size_mismatches(ctx, &resolved, &skipped);
     if !final_mismatches.is_empty() {
         if let Some(prefix) = &options.mark_incomplete_prefix {

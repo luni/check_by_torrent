@@ -11,6 +11,24 @@ pub struct Contribution {
     pub kind: EntryKind,
 }
 
+/// Minimal span view of a file table entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileSpan {
+    pub offset: u64,
+    pub length: u64,
+    pub kind: EntryKind,
+}
+
+impl From<&PayloadFile> for FileSpan {
+    fn from(file: &PayloadFile) -> Self {
+        Self {
+            offset: file.offset,
+            length: file.length,
+            kind: file.kind,
+        }
+    }
+}
+
 /// Logical length of the piece at `index`.
 pub fn piece_length_at(
     piece_length: u64,
@@ -32,30 +50,31 @@ pub fn piece_length_at(
     }
 }
 
-/// Sequential cursor that maps each piece's byte range onto the ordered file
-/// table. Reuses the caller's contribution buffer.
+/// Sequential cursor that maps each piece's byte range onto the ordered
+/// spans. Reuses the caller's contribution buffer.
 pub struct PieceCursor<'a> {
-    files: &'a [PayloadFile],
+    spans: &'a [FileSpan],
     file_index: usize,
     offset_in_file: u64,
 }
 
 impl<'a> PieceCursor<'a> {
-    pub fn new(files: &'a [PayloadFile]) -> Self {
+    pub fn new(spans: &'a [FileSpan]) -> Self {
         Self {
-            files,
+            spans,
             file_index: 0,
             offset_in_file: 0,
         }
     }
 
-    /// Fill `out` with the contributions covering the next `piece_size` bytes
-    /// of the piece stream. Zero-length files are skipped transparently.
+    /// Fill `out` with the contributions covering the next `piece_size`
+    /// bytes of the piece stream. Zero-length entries are skipped
+    /// transparently.
     pub fn advance(&mut self, piece_size: u64, out: &mut Vec<Contribution>) {
         out.clear();
         let mut remaining = piece_size;
-        while remaining > 0 && self.file_index < self.files.len() {
-            let file = &self.files[self.file_index];
+        while remaining > 0 && self.file_index < self.spans.len() {
+            let file = &self.spans[self.file_index];
             let available = file.length - self.offset_in_file;
             let take = remaining.min(available);
             if take > 0 {
@@ -77,10 +96,10 @@ impl<'a> PieceCursor<'a> {
     }
 }
 
-/// Compute the contributions of an arbitrary piece index without walking the
-/// table from the start. Used by parallel readers.
+/// Compute the contributions of an arbitrary piece index without walking
+/// the table from the start. Used by parallel readers.
 pub fn contributions_at(
-    files: &[PayloadFile],
+    spans: &[FileSpan],
     piece_length: u64,
     total_length: u64,
     total_pieces: usize,
@@ -89,7 +108,7 @@ pub fn contributions_at(
 ) {
     out.clear();
     let size = piece_length_at(piece_length, total_length, index, total_pieces);
-    if size == 0 || files.is_empty() {
+    if size == 0 || spans.is_empty() {
         return;
     }
     let start = index as u64 * piece_length;
@@ -97,9 +116,9 @@ pub fn contributions_at(
 
     // First entry whose data ends after `start`. Zero-length entries never
     // satisfy this because their end equals their start.
-    let mut i = files.partition_point(|f| f.offset + f.length <= start);
-    while i < files.len() {
-        let file = &files[i];
+    let mut i = spans.partition_point(|f| f.offset + f.length <= start);
+    while i < spans.len() {
+        let file = &spans[i];
         if file.offset >= end {
             break;
         }
@@ -129,32 +148,26 @@ pub fn physical_length(contributions: &[Contribution]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::metainfo::EntryKind;
-    use std::path::PathBuf;
 
-    fn files(lengths: &[(u64, EntryKind)]) -> Vec<PayloadFile> {
+    fn spans(lengths: &[(u64, EntryKind)]) -> Vec<FileSpan> {
         let mut offset = 0;
         lengths
             .iter()
-            .enumerate()
-            .map(|(i, (len, kind))| {
-                let f = PayloadFile {
-                    index: i,
-                    components: vec![format!("f{i}")],
-                    declared_path: PathBuf::from(format!("f{i}")),
-                    length: *len,
+            .map(|(len, kind)| {
+                let span = FileSpan {
                     offset,
+                    length: *len,
                     kind: *kind,
                 };
                 offset += len;
-                f
+                span
             })
             .collect()
     }
 
     #[test]
     fn cross_file_piece_splits() {
-        let table = files(&[(5, EntryKind::Payload), (7, EntryKind::Payload)]);
+        let table = spans(&[(5, EntryKind::Payload), (7, EntryKind::Payload)]);
         let mut out = Vec::new();
         contributions_at(&table, 4, 12, 3, 1, &mut out);
         assert_eq!(
@@ -178,7 +191,7 @@ mod tests {
 
     #[test]
     fn zero_length_entries_are_skipped() {
-        let table = files(&[
+        let table = spans(&[
             (3, EntryKind::Payload),
             (0, EntryKind::Payload),
             (5, EntryKind::Payload),
@@ -192,7 +205,7 @@ mod tests {
 
     #[test]
     fn cursor_matches_random_access() {
-        let table = files(&[
+        let table = spans(&[
             (3, EntryKind::Payload),
             (0, EntryKind::Payload),
             (2, EntryKind::Padding),

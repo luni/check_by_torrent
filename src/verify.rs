@@ -8,8 +8,8 @@ use sha1::{Digest, Sha1};
 
 use crate::cli::IoMode;
 use crate::error::{Result, TorsumError};
-use crate::io::{FileCache, read_up_to};
-use crate::layout::{Contribution, PieceCursor, physical_length, piece_length_at};
+use crate::io::{EngineInput, FileCache, build_engine, read_up_to};
+use crate::layout::{Contribution, FileSpan, PieceCursor, physical_length, piece_length_at};
 use crate::metainfo::{EntryKind, SHA1_LEN, parse_metainfo};
 use crate::model::{FileState, PayloadFile, ResolvedFile, TorrentContext, build_context};
 use crate::orphans::{self};
@@ -188,9 +188,25 @@ pub fn verify_prepared(
         reporter.message("\nContinuing despite file size mismatches.");
     }
 
-    // Sequential piece verification.
-    let mut cursor = PieceCursor::new(&ctx.files);
+    // Piece verification through the selected I/O engine. Readers never
+    // mutate payload; writes stay here in the coordinator.
+    let total_pieces = ctx.meta.piece_hashes.len();
+    let spans: Vec<FileSpan> = ctx.files.iter().map(FileSpan::from).collect();
+    let mut cursor = PieceCursor::new(&spans);
     let mut contributions: Vec<Contribution> = Vec::new();
+    let mut engine = build_engine(
+        options.io_mode,
+        options.jobs,
+        &EngineInput {
+            files: &ctx.files,
+            resolved: &resolved,
+            piece_length: ctx.meta.piece_length,
+            total_length: ctx.meta.total_length,
+            total_pieces,
+        },
+    )?;
+
+    // Synchronous re-read state for post-repair checks only.
     let mut cache = FileCache::new(HANDLE_CACHE_LIMIT);
     let mut chunk = vec![0u8; READ_CHUNK];
     let zeros = vec![0u8; READ_CHUNK];
@@ -199,7 +215,6 @@ pub fn verify_prepared(
     let mut reported: HashSet<PathBuf> = HashSet::new();
     let mut failed = false;
 
-    let total_pieces = ctx.meta.piece_hashes.len();
     for (index, expected) in ctx.meta.piece_hashes.iter().enumerate() {
         let size = piece_length_at(
             ctx.meta.piece_length,
@@ -222,16 +237,7 @@ pub fn verify_prepared(
             continue;
         }
 
-        hasher.reset();
-        hash_contributions(
-            &contributions,
-            &resolved,
-            &mut cache,
-            &mut hasher,
-            &mut chunk,
-            &zeros,
-        )?;
-        let digest: [u8; SHA1_LEN] = hasher.finalize_reset().into();
+        let digest = engine.digest(index, &contributions)?;
         if digest == *expected {
             report.pieces_verified += 1;
             continue;
@@ -241,6 +247,9 @@ pub fn verify_prepared(
         if options.overwrite_empty_pieces
             && repair::zero_piece_digest(size, &mut zero_cache) == *expected
         {
+            // All in-flight reads are disjoint from this piece's range, but
+            // quiesce anyway so no reader touches data during the write.
+            engine.quiesce()?;
             reporter.message(&format!(
                 "\nOverwriting piece {index} with zeros (should be empty but contains data)"
             ));
@@ -607,13 +616,7 @@ fn report_mismatch(
         }
         if let Some(prefix) = &ctx.options.mark_incomplete_prefix {
             for path in &newly {
-                repair::mark_file_incomplete(
-                    path,
-                    prefix,
-                    renamed,
-                    ctx.options.dry_run,
-                    reporter,
-                );
+                repair::mark_file_incomplete(path, prefix, renamed, ctx.options.dry_run, reporter);
             }
         }
         reporter.message(&format!("Expected hash: {}", hex(ctx.expected)));

@@ -35,7 +35,10 @@ fn real_sample_verifies_from_other_cwd() {
 
     let other = tmpdir();
     let torrent = dir.join("real_sample.torrent");
-    let out = torsum(other.path(), [torrent.as_os_str(), "--no-progress".as_ref()]);
+    let out = torsum(
+        other.path(),
+        [torrent.as_os_str(), "--no-progress".as_ref()],
+    );
     assert!(out.ok(), "stdout={} stderr={}", out.stdout, out.stderr);
 }
 
@@ -143,7 +146,10 @@ fn missing_file_continues_and_skips_pieces() {
     ];
     multi_file(dir, "root", &entries, 4096);
 
-    let out = torsum(dir, ["test.torrent", "--no-progress", "--continue-on-error"]);
+    let out = torsum(
+        dir,
+        ["test.torrent", "--no-progress", "--continue-on-error"],
+    );
     assert_eq!(out.code, 1);
     assert!(out.stdout.contains("The following files are missing"));
     assert!(out.stdout.contains("Continuing despite missing files"));
@@ -162,7 +168,10 @@ fn truncated_file_supplies_zeros() {
     truncated.truncate(2000);
     fs::write(&payload, &truncated).unwrap();
 
-    let out = torsum(dir, ["test.torrent", "--no-progress", "--continue-on-error"]);
+    let out = torsum(
+        dir,
+        ["test.torrent", "--no-progress", "--continue-on-error"],
+    );
     assert_eq!(out.code, 1);
     assert!(out.stdout.contains("incorrect sizes"));
     assert!(out.stdout.contains("Hash mismatch at piece 0"));
@@ -220,7 +229,10 @@ fn continue_on_error_reports_file_once() {
     let (_, payload) = single_file(dir, "test.bin", &content, 4096);
     fs::write(&payload, vec![0x99u8; 3 * 4096]).unwrap();
 
-    let out = torsum(dir, ["test.torrent", "--no-progress", "--continue-on-error"]);
+    let out = torsum(
+        dir,
+        ["test.torrent", "--no-progress", "--continue-on-error"],
+    );
     assert_eq!(out.code, 1);
     let count = out.stdout.matches("Potentially corrupted file").count();
     assert_eq!(count, 1, "stdout={}", out.stdout);

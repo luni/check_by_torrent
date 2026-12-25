@@ -159,7 +159,10 @@ fn legitimate_incomplete_prefixed_torrent_name_survives() {
     // The torrent itself declares a file literally named "incomplete.x.bin".
     let (_, _payload) = single_file(dir, "incomplete.x.bin", &b"zz".repeat(2000), PIECE);
 
-    let out = torsum(dir, ["test.torrent", "--no-progress", "--restore-incomplete"]);
+    let out = torsum(
+        dir,
+        ["test.torrent", "--no-progress", "--restore-incomplete"],
+    );
     assert!(out.ok(), "stdout={} stderr={}", out.stdout, out.stderr);
     // It was never a substitution, so nothing was renamed.
     assert!(dir.join("incomplete.x.bin").exists());
@@ -302,7 +305,10 @@ fn zero_repair_dry_run_reports_but_changes_nothing() {
         ],
     );
     assert_eq!(out.code, 1);
-    assert!(out.stdout.contains("Would overwrite 4096 bytes at offset 0"));
+    assert!(
+        out.stdout
+            .contains("Would overwrite 4096 bytes at offset 0")
+    );
     assert_eq!(read(&payload), data);
 }
 
@@ -343,7 +349,12 @@ fn orphan_delete_dry_run_keeps_files() {
 
     let out = torsum(
         dir,
-        ["test.torrent", "--no-progress", "--delete-orphans", "--dry-run"],
+        [
+            "test.torrent",
+            "--no-progress",
+            "--delete-orphans",
+            "--dry-run",
+        ],
     );
     assert!(out.ok(), "stdout={}", out.stdout);
     assert!(out.stdout.contains("[DRY RUN] Would delete orphaned file:"));
@@ -373,9 +384,10 @@ fn orphan_mode_rejects_single_file_torrent() {
 
     let out = torsum(dir, ["test.torrent", "--no-progress", "--list-orphans"]);
     assert_eq!(out.code, 1);
-    assert!(out
-        .stdout
-        .contains("Orphan detection is only available for multi-file torrents"));
+    assert!(
+        out.stdout
+            .contains("Orphan detection is only available for multi-file torrents")
+    );
 }
 
 #[test]
@@ -386,7 +398,15 @@ fn orphan_mode_warns_when_root_missing() {
     let (_, root) = multi_file(dir, "root", &entries, 4096);
     fs::remove_dir_all(&root).unwrap_or_default();
 
-    let out = torsum(dir, ["test.torrent", "absent_root", "--no-progress", "--list-orphans"]);
+    let out = torsum(
+        dir,
+        [
+            "test.torrent",
+            "absent_root",
+            "--no-progress",
+            "--list-orphans",
+        ],
+    );
     assert_eq!(out.code, 1);
     assert!(out.stdout.contains("does not exist"));
 }

@@ -104,14 +104,23 @@ fn both_length_and_files_is_rejected() {
 fn path_traversal_components_are_rejected() {
     let tmp = tmpdir();
     let dir = tmp.path();
-    for (label, component) in [("dotdot", ".."), ("slash", "a/b"), ("backslash", "a\\b"), ("abs", "/abs")] {
+    for (label, component) in [
+        ("dotdot", ".."),
+        ("slash", "a/b"),
+        ("backslash", "a\\b"),
+        ("abs", "/abs"),
+    ] {
         let path_list = format!("4:pathl{}:{}e", component.len(), component);
         let data = format!(
             "d4:infod4:name1:x5:filesld6:lengthi1e{path_list}ee12:piece lengthi4e6:pieces20:aaaaaaaaaaaaaaaaaaaaee"
         );
         let torrent = write_raw(dir, &format!("{label}.torrent"), data.as_bytes());
         let out = torsum(dir, [torrent.as_os_str(), "--no-progress".as_ref()]);
-        assert_eq!(out.code, 1, "{label}: stdout={} stderr={}", out.stdout, out.stderr);
+        assert_eq!(
+            out.code, 1,
+            "{label}: stdout={} stderr={}",
+            out.stdout, out.stderr
+        );
         assert!(out.stderr.contains("unsafe"), "{label}: {}", out.stderr);
     }
 }
@@ -184,9 +193,21 @@ fn invalid_incomplete_prefix_is_rejected() {
     let dir = tmp.path();
     single_file(dir, "test.bin", b"data", 4096);
     for prefix in ["", "a/b", "a\\b"] {
-        let out = torsum(dir, ["test.torrent", "--no-progress", "--incomplete-prefix", prefix]);
+        let out = torsum(
+            dir,
+            [
+                "test.torrent",
+                "--no-progress",
+                "--incomplete-prefix",
+                prefix,
+            ],
+        );
         assert_eq!(out.code, 1, "prefix {prefix:?}");
-        assert!(out.stderr.contains("Invalid incomplete-file prefix"), "{}", out.stderr);
+        assert!(
+            out.stderr.contains("Invalid incomplete-file prefix"),
+            "{}",
+            out.stderr
+        );
     }
 }
 
@@ -235,7 +256,11 @@ fn failed_rename_is_reported_and_fails() {
             (b"pieces".to_vec(), BVal::S(pieces)),
             (b"length".to_vec(), BVal::I(content.len() as i64)),
         ]);
-        fs::write(dir.join("t.torrent"), encode(&BVal::D(vec![(b"info".to_vec(), info)]))).unwrap();
+        fs::write(
+            dir.join("t.torrent"),
+            encode(&BVal::D(vec![(b"info".to_vec(), info)])),
+        )
+        .unwrap();
         p
     };
     flip_byte(&payload, 0);
@@ -244,7 +269,12 @@ fn failed_rename_is_reported_and_fails() {
 
     let out = torsum(
         sub.as_path(),
-        ["../t.torrent", "test.bin", "--no-progress", "--mark-incomplete"],
+        [
+            "../t.torrent",
+            "test.bin",
+            "--no-progress",
+            "--mark-incomplete",
+        ],
     );
     fs::set_permissions(&sub, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(out.code, 1);

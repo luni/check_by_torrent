@@ -69,7 +69,12 @@ fn pieces_for(data: &[u8], piece_length: usize) -> Vec<u8> {
     out
 }
 
-fn info_dict(name: &str, piece_length: usize, extra: Vec<(Vec<u8>, BVal)>, pieces: Vec<u8>) -> BVal {
+fn info_dict(
+    name: &str,
+    piece_length: usize,
+    extra: Vec<(Vec<u8>, BVal)>,
+    pieces: Vec<u8>,
+) -> BVal {
     let mut pairs = vec![
         (b"name".to_vec(), BVal::s(name)),
         (b"piece length".to_vec(), BVal::I(piece_length as i64)),
@@ -86,7 +91,12 @@ fn write_torrent(dir: &Path, file_name: &str, info: BVal) -> PathBuf {
 }
 
 /// Single-file torrent plus its payload file. Returns (torrent, payload).
-pub fn single_file(dir: &Path, name: &str, content: &[u8], piece_length: usize) -> (PathBuf, PathBuf) {
+pub fn single_file(
+    dir: &Path,
+    name: &str,
+    content: &[u8],
+    piece_length: usize,
+) -> (PathBuf, PathBuf) {
     let payload = dir.join(name);
     fs::write(&payload, content).unwrap();
     let info = info_dict(
@@ -99,7 +109,13 @@ pub fn single_file(dir: &Path, name: &str, content: &[u8], piece_length: usize) 
 }
 
 /// Single-file torrent without writing the payload.
-pub fn single_file_torrent_only(dir: &Path, name: &str, len: usize, piece_length: usize) -> PathBuf {
+#[allow(dead_code)]
+pub fn single_file_torrent_only(
+    dir: &Path,
+    name: &str,
+    len: usize,
+    piece_length: usize,
+) -> PathBuf {
     let info = info_dict(
         name,
         piece_length,
@@ -128,6 +144,7 @@ impl MultiEntry {
         }
     }
 
+    #[allow(dead_code)]
     pub fn padding(components: &[&str], len: usize) -> Self {
         Self {
             components: components.iter().map(|s| s.to_string()).collect(),
@@ -148,7 +165,12 @@ impl MultiEntry {
 }
 
 /// Multi-file torrent rooted at `dir/<root>`. Returns (torrent, root dir).
-pub fn multi_file(dir: &Path, root: &str, entries: &[MultiEntry], piece_length: usize) -> (PathBuf, PathBuf) {
+pub fn multi_file(
+    dir: &Path,
+    root: &str,
+    entries: &[MultiEntry],
+    piece_length: usize,
+) -> (PathBuf, PathBuf) {
     let root_dir = dir.join(root);
     let mut stream = Vec::new();
     let mut files = Vec::new();

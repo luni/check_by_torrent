@@ -202,10 +202,12 @@ pub fn verify_prepared(
     let mut contributions: Vec<Contribution> = Vec::new();
     // Storage profile resolution: explicit --io-mode wins; otherwise the
     // profile (auto-detected from the backing device of the data root)
-    // picks the reader. Detection input is the payload root.
-    let profile = options.io_profile.resolve(&[ctx.root.as_path()]);
+    // picks the reader. Detection only runs when it can influence the choice.
     let effective_io_mode = match options.io_mode {
-        IoMode::Auto => profile.default_io_mode(options.jobs),
+        IoMode::Auto => options
+            .io_profile
+            .resolve(&[ctx.root.as_path()])
+            .default_io_mode(options.jobs),
         explicit => explicit,
     };
     let mut engine = build_engine(

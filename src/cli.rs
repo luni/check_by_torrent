@@ -74,6 +74,9 @@ pub struct Cli {
     /// Reader implementation
     #[arg(long, value_enum, default_value_t = IoMode::Auto)]
     pub io_mode: IoMode,
+    /// Storage profile supplying reader defaults; explicit --io-mode wins
+    #[arg(long, value_enum, default_value_t = crate::profile::IoProfile::Auto)]
+    pub io_profile: crate::profile::IoProfile,
 }
 
 /// Default worker count: available parallelism, capped by the job limit.
@@ -110,6 +113,7 @@ impl Cli {
                 overwrite_empty_pieces: self.overwrite_empty_pieces,
                 jobs,
                 io_mode: self.io_mode,
+                io_profile: self.io_profile,
             },
         }
     }

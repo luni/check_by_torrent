@@ -79,9 +79,22 @@ worker count (default: available cores).
 Results are always committed in piece order with bounded lookahead, so the
 modes are interchangeable; pick the fastest on your storage. If a mode is
 unsupported on the platform or filesystem, `torsum` fails with a clear
-error instead of silently degrading. `parallel`, `mmap` and `direct` open
-every payload file at engine start; on torrents with very many files,
-`buffered`'s lazy bounded handle cache is the safer choice.
+error instead of silently degrading. All modes open file handles lazily
+through a bounded shared cache, so torrents with very many files stay
+within descriptor limits.
+
+`--io-profile` picks a mode for you when `--io-mode` is not explicit:
+
+| profile | reader |
+|---|---|
+| `auto` | inspect the block devices backing the payload and resolve to one of the below (Linux sysfs; `balanced` when virtual, mixed or uninspectable) |
+| `balanced` | the traditional adaptive choice: `parallel` for `--jobs > 1`, else `buffered` |
+| `hdd` | `buffered` - rotational storage sees one sequential read stream while hashing stays parallel |
+| `ssd` | `parallel` - independent positioned reads |
+
+Detection walks partition and md/dm slave stacks to the leaf disks and
+treats hypervisor-virtual devices as unknown, since they misreport
+rotation. An explicit `--io-mode` always wins over the profile.
 
 ### Mutation flags and safety
 

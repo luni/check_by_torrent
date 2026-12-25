@@ -1,5 +1,8 @@
 //! Shared helpers for integration tests: bencode encoding, torrent builders
 //! and running the compiled `torsum` binary in a temporary directory.
+//!
+//! Compiled into every test binary; not all helpers are used by each.
+#![allow(dead_code)]
 
 use std::ffi::OsStr;
 use std::fs;

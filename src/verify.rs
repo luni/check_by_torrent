@@ -35,6 +35,7 @@ pub struct VerificationOptions {
     pub overwrite_empty_pieces: bool,
     pub jobs: usize,
     pub io_mode: IoMode,
+    pub io_profile: crate::profile::IoProfile,
 }
 
 impl Default for VerificationOptions {
@@ -50,6 +51,7 @@ impl Default for VerificationOptions {
             overwrite_empty_pieces: false,
             jobs: 1,
             io_mode: IoMode::Auto,
+            io_profile: crate::profile::IoProfile::Auto,
         }
     }
 }
@@ -198,8 +200,16 @@ pub fn verify_prepared(
     let spans: Vec<FileSpan> = ctx.files.iter().map(FileSpan::from).collect();
     let mut cursor = PieceCursor::new(&spans);
     let mut contributions: Vec<Contribution> = Vec::new();
+    // Storage profile resolution: explicit --io-mode wins; otherwise the
+    // profile (auto-detected from the backing device of the data root)
+    // picks the reader. Detection input is the payload root.
+    let profile = options.io_profile.resolve(&[ctx.root.as_path()]);
+    let effective_io_mode = match options.io_mode {
+        IoMode::Auto => profile.default_io_mode(options.jobs),
+        explicit => explicit,
+    };
     let mut engine = build_engine(
-        options.io_mode,
+        effective_io_mode,
         options.jobs,
         &EngineInput {
             files: &ctx.files,

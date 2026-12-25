@@ -114,10 +114,22 @@ existing file.
 
 Replace `check-by-torrent` with `torsum`; the flag surface is compatible.
 The Python release is preserved on the `python-legacy` branch and is no
-longer updated. Notable hardening in the Rust version: stricter manifest
-validation (rejecting ambiguous paths, duplicate keys and v2-only
-torrents), safer mutation semantics (no-replace renames, no-following
-symlinks) and multi-threaded readers.
+longer updated. Output and exit codes match the Python tool; the
+remaining deliberate differences are hardening, verified by differential
+testing:
+
+- the orphan scan never deletes incomplete-prefixed variants of payload
+  files or numbered collision renames (Python deletes them as orphans)
+- zero-piece repair refuses hard-linked files instead of corrupting
+  every linked copy, and never follows symlinks
+- non-regular files (directories, fifos) are rejected before hashing
+  instead of failing mid-read
+- already-marked files are not re-marked in the final size check
+  (Python prints redundant rename attempts)
+- incomplete prefixes of `.`, `..` or containing `:` are rejected
+- stricter manifest validation: ambiguous paths, duplicate keys,
+  v2-only torrents and empty file lists are malformed
+
 
 ## Development
 

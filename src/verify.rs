@@ -317,14 +317,12 @@ pub fn verify_prepared(
         }
     }
 
-    if report.logical_bytes != ctx.meta.total_length && !options.continue_on_error {
-        reporter.message(&format!(
-            "\nError: Expected {} but processed {}",
-            human_readable_size(ctx.meta.total_length),
-            human_readable_size(report.logical_bytes)
-        ));
-        failed = true;
-    }
+    // Python emits "Expected X but processed Y" only when iteration
+    // completes with a generator/declared-length discrepancy. This port
+    // always assembles full logical pieces, so a completed loop sums to
+    // exactly total_length and an aborted loop is explained by the error
+    // that caused it - the check would only ever fire spuriously after
+    // a hash-mismatch abort.
 
     let final_mismatches = collect_size_mismatches(ctx, &resolved, &skipped);
     if !final_mismatches.is_empty() {

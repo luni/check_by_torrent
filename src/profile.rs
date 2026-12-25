@@ -154,7 +154,8 @@ fn classify_node(
     }
     let members: Vec<std::path::PathBuf> = std::fs::read_dir(node.join("slaves"))
         .map(|rd| {
-            rd.filter_map(|e| std::fs::canonicalize(e.unwrap().path()).ok())
+            rd.filter_map(|e| e.ok())
+                .filter_map(|e| std::fs::canonicalize(e.path()).ok())
                 .collect()
         })
         .unwrap_or_default();

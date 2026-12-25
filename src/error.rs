@@ -15,7 +15,7 @@ pub enum TorsumError {
     InvalidBencode(String),
     #[error("invalid torrent info: {0}")]
     InvalidTorrentInfo(String),
-    #[error("invalid incomplete-file prefix")]
+    #[error("Invalid incomplete-file prefix")]
     InvalidIncompletePrefix,
     #[error("path escapes download directory: {0}")]
     PathEscape(PathBuf),

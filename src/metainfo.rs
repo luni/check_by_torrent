@@ -55,6 +55,14 @@ pub fn parse_metainfo(data: &[u8]) -> Result<MetaInfo> {
         None => return Err(TorsumError::invalid_info("missing torrent name")),
     };
 
+    // v2-only torrents lack a v1 file inventory; hybrids still carry
+    // 'length' or 'files' and continue through v1 validation below.
+    if v2_only && get(info, b"length").is_none() && get(info, b"files").is_none() {
+        return Err(TorsumError::invalid_info(
+            "BitTorrent v2-only torrents are not supported",
+        ));
+    }
+
     let piece_length = match get(info, b"piece length") {
         Some(Value::Integer(value)) if *value > 0 => *value as u64,
         Some(Value::Integer(_)) => {

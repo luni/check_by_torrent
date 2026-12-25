@@ -1,0 +1,5 @@
+[workspace]
+# Do not open a release PR unless releasable commits exist since the last
+# published version. Version bumps in Cargo.toml alone never publish.
+release_always = false
+repo_url = "https://github.com/luni/torsum"

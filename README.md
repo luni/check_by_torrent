@@ -1,206 +1,130 @@
-# Torrent Integrity Checker
+# torsum
 
-`check-by-torrent` is a Python CLI utility that validates downloaded torrent payloads against the hashes stored in their `.torrent` metadata. It surfaces missing files, piece-level corruption, and other issues before you seed or archive the data.
+`torsum` verifies the integrity of downloaded torrent payloads against the
+piece hashes stored in their `.torrent` metadata. Unlike `.sha256`-style
+checksums it validates local data piecewise against the torrent manifest:
+it finds missing files, size mismatches and piece-level corruption before
+you seed or archive the data.
 
-## Features
-
-- Works with both single-file and multi-file torrents
-- Detects missing files and file-size mismatches before hashing begins
-- Validates torrent payload paths so malformed torrents cannot escape the download directory
-- Lists or prunes orphaned payload files in multi-file torrents
-- Streams data sequentially with chunked hashing for large payloads
-- Uses `tqdm` to display byte-accurate progress (current file, ETA, throughput)
-- Emits clear diagnostics and non-zero exit codes on failures
-- Fully typed codebase targeting Python 3.10-3.13
+It is the Rust rewrite of the archived Python tool `check-by-torrent` (see
+the `python-legacy` branch for the last Python release).
 
 ## Requirements
 
-- Python **3.10+**
-- [`uv`](https://docs.astral.sh/uv/) for dependency management (used for all install instructions below)
+- BitTorrent **v1** `.torrent` files only (SHA-1 piece hashes). v2-only
+  manifests are rejected.
+- A manifest you trust: the flags below can rename or overwrite payload
+  files, and `torsum` deliberately follows that metadata only after
+  validating paths strictly.
+- Linux is the primary target. macOS and Windows build and verify with the
+  buffered/parallel/mmap readers; `direct` (O_DIRECT) is Linux-only.
 
 ## Installation
 
-### Install from PyPI
+From crates.io, once published:
 
 ```bash
-uv pip install check-by-torrent
+cargo install torsum --locked
 ```
 
-This exposes the `check-by-torrent` command on your `PATH`.
-
-### Install from source (development)
+From source:
 
 ```bash
-git clone https://github.com/luni/check-by-torrent.git
-cd check-by-torrent
-uv sync --group dev
+git clone https://github.com/luni/torsum.git
+cd torsum
+cargo build --release --locked
+./target/release/torsum --help
 ```
 
-`uv sync` creates a virtual environment (default `.venv`) with the locked runtime plus the `dev` extras (pytest, ruff, pyright, etc.). Use `uv run <command>` to execute tools inside that environment without activating it manually.
-
-If you prefer an editable install in an existing environment:
-
-```bash
-uv pip install -e ".[dev]"
-```
+A fully static binary can be produced with
+`cargo build --release --locked --target x86_64-unknown-linux-musl`.
 
 ## Usage
 
 ```bash
-check-by-torrent path/to/file.torrent [download_path]
+torsum <TORRENT_FILE> [PATH] [OPTIONS]
 ```
 
-- `path/to/file.torrent`: required `.torrent` metadata file.
-- `download_path`: optional directory or file override. If omitted, files are resolved relative to the torrent file’s directory. For single-file torrents this is the file beside the torrent. For multi-file torrents this is the torrent-name directory beside the torrent.
-
-For a single-file torrent, an existing `download_path` directory is treated as the directory containing the payload file; any other path is treated as the exact payload file. For a multi-file torrent, `download_path` is treated as the exact payload root directory containing the files listed in the torrent.
-
-### Examples
-
-Verify content in the current directory:
+`PATH` overrides the default payload location (the directory containing the
+manifest for single-file torrents, or `<dir>/<name>` for multi-file ones).
 
 ```bash
-check-by-torrent ubuntu.torrent
+# Verify a download
+torsum download.torrent
+
+# Verify against a different location
+torsum download.torrent /mnt/storage/download
+
+# List or remove files that are not part of the torrent
+torsum download.torrent /data --list-orphans
+torsum download.torrent /data --delete-orphans --dry-run
+
+# Preview every mutation the flags below would perform
+torsum download.torrent --dry-run --mark-incomplete --restore-incomplete
 ```
 
-Verify content stored elsewhere (e.g., your downloads folder):
+### Reading modes and threads
+
+`--io-mode` selects how piece bytes reach the hasher; `--jobs` sets the
+worker count (default: available cores).
+
+| mode | behavior |
+|---|---|
+| `auto` | resolves to `buffered` (default) |
+| `buffered` | one sequential reader fills a bounded buffer pool, `jobs` workers hash |
+| `parallel` | every worker performs its own positioned reads |
+| `mmap` | workers hash bounded read-only memory-mapped windows |
+| `direct` | Linux `O_DIRECT` reads into aligned bounce buffers |
+
+Results are always committed in piece order with bounded lookahead, so the
+modes are interchangeable; pick the fastest on your storage. If a mode is
+unsupported on the platform or filesystem, `torsum` fails with a clear
+error instead of silently degrading.
+
+### Mutation flags and safety
+
+`torsum` only reads payload unless one of these flags is given:
+
+- `--mark-incomplete [PREFIX]` renames corrupted files to `PREFIX<name>`
+  (default `incomplete.`) using a no-replace rename.
+- `--restore-incomplete` moves a verified `incomplete.`-prefixed file back
+  to its declared name after the whole payload verifies.
+- `--overwrite-empty-pieces` rewrites pieces that must be all zeros but
+  contain data (never-touching-downloaded-data repair).
+- `--delete-orphans` removes files not declared by the torrent.
+- `--dry-run` reports what any of the above would do without changing
+  anything. Combine it with every mutation flag before trusting it.
+
+All writers run on the main thread after readers are quiesced. Declared
+paths are validated to stay inside the download directory, symlinks and
+special files are never written through, and renames never replace an
+existing file.
+
+## Exit codes
+
+| code | meaning |
+|---|---|
+| 0 | verification successful |
+| 1 | verification failed, or an I/O/metainfo error occurred |
+| 2 | command-line usage error |
+
+## Migrating from check-by-torrent (PyPI)
+
+Replace `check-by-torrent` with `torsum`; the flag surface is compatible.
+The Python release is preserved on the `python-legacy` branch and is no
+longer updated. Notable hardening in the Rust version: stricter manifest
+validation (rejecting ambiguous paths, duplicate keys and v2-only
+torrents), safer mutation semantics (no-replace renames, no-following
+symlinks) and multi-threaded readers.
+
+## Development
 
 ```bash
-check-by-torrent archlinux.torrent /data/downloads
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked --release
 ```
 
-Display CLI help/arguments:
-
-```bash
-check-by-torrent --help
-```
-
-### Orphan management (multi-file torrents)
-
-Sometimes the download directory accumulates stray files that are not described by the torrent metadata. You can list or delete those files while verifying:
-
-```bash
-# Show extra files relative to the torrent payload
-check-by-torrent my_collection.torrent /data/torrents/my_collection --list-orphans
-
-# Remove (and implicitly list) the extra files
-check-by-torrent my_collection.torrent /data/torrents/my_collection --delete-orphans
-```
-
-`--delete-orphans` automatically implies `--list-orphans` so you always see what was removed. When either flag is provided the tool switches into "orphan-only" mode, meaning it skips the hash verification step and just inspects the target directory. For safety this feature only applies to multi-file torrents and requires the target directory to exist.
-
-Orphan deletion is recursive within the selected payload root. Use `--dry-run` first if there is any doubt about which directory was selected.
-
-### Continue on error
-
-To inspect every piece mismatch instead of stopping at the first failure, use:
-
-```bash
-check-by-torrent my_collection.torrent /data/torrents/my_collection --continue-on-error
-```
-
-This keeps hashing after each mismatch and even after missing or incorrectly sized files are detected so you get a full list of issues. Missing files are still reported up front, pieces depending on them are skipped, and the command ultimately exits with failure if any remain. Truncated and oversized files keep their declared positions in the piece stream, so corruption in one file does not make later byte-correct files look corrupt. In orphan-only mode this flag is ignored because hashing is skipped entirely.
-
-### Mark incomplete files
-
-To automatically rename files that fail verification, use:
-
-```bash
-check-by-torrent my_collection.torrent /data/torrents/my_collection --mark-incomplete
-```
-
-You can optionally provide a custom prefix:
-
-```bash
-check-by-torrent my_collection.torrent /data/torrents/my_collection --mark-incomplete "corrupt."
-```
-
-The tool prepends the prefix to each corrupted file exactly once, avoiding name collisions. Files are renamed from `$file` to `prefix$file`. When `--continue-on-error` is active, reporting continues and matching files are still renamed if `--mark-incomplete` was provided. In orphan-only mode this flag is ignored.
-
-Files marked as incomplete are treated as present during later verification, so they won't be reported as "missing" but will still trigger hash mismatches if the content doesn't match the torrent. The default recognized prefix is `incomplete.`. When a custom prefix is used, pass `--incomplete-prefix PREFIX` on later verification or restoration runs so the tool knows which files to resolve. Supplying `--mark-incomplete PREFIX` also makes that prefix the recognized prefix for the same run.
-
-Use `--dry-run` to preview renames without changing any files.
-
-### Restore incomplete files
-
-After a successful verification, files that were previously renamed with an incomplete prefix can be restored automatically:
-
-```bash
-check-by-torrent my_collection.torrent /data/torrents/my_collection --restore-incomplete
-```
-
-This restores `incomplete.$file` to `$file` only when all pieces verify successfully and the original filename is unused. For a custom prefix, supply it with `--incomplete-prefix PREFIX`:
-
-```bash
-check-by-torrent my_collection.torrent /data/torrents/my_collection --restore-incomplete --incomplete-prefix "corrupt."
-```
-
-### Repair zero pieces
-
-Pieces whose expected contents are all zeros can be repaired in place:
-
-```bash
-check-by-torrent my_collection.torrent /data/torrents/my_collection --overwrite-empty-pieces
-```
-
-This overwrites only the file regions belonging to the mismatched all-zero piece and then verifies that piece again. It is a destructive repair operation, so consider `--dry-run` first.
-
-### Other useful flags
-
-- `--dry-run`: preview renames, orphan deletion, and zero-piece overwrites without modifying files.
-- `--incomplete-prefix PREFIX`: choose which incomplete-file prefix to resolve and restore independently of marking new corrupt files.
-- `--no-progress`: print plain messages without the interactive progress bar.
-
-## Output
-
-During verification the tool displays a `tqdm` progress bar containing:
-
-- Bytes processed vs. total torrent size
-- Elapsed & estimated remaining time
-- Read throughput
-- The current file segment being hashed
-
-On failure, the command prints actionable diagnostics (missing files, piece number with mismatched hash, expected vs. actual digest) and exits with status code `1`. A successful verification prints `Verification successful` and exits with `0`.
-
-## Development workflow
-
-The Makefile invokes tools through `uv run` so the locked environment is used consistently:
-
-```bash
-# Quality gates
-make validate
-
-# Unit tests with coverage
-make test
-
-# Integration tests
-make test-integration
-
-# Unit and integration tests together
-make test-all
-
-# Mutation testing
-make mutation
-```
-
-## CI/CD
-
-GitHub Actions provides the project pipeline:
-
-- Static validation with Ruff, vulture, xenon, bandit, and pyright
-- Unit tests with at least 95% coverage on Python 3.10, 3.11, 3.12, and 3.13
-- Integration tests on the primary Python version
-- A distribution build artifact for every validated push and pull request
-- Coverage upload to Codecov from the primary Python version
-- Nightly mutation testing with results uploaded as a workflow artifact
-- Tag-triggered releases: pushing a `v*` tag verifies that the tag matches `pyproject.toml`, builds the distribution, and creates a GitHub release with the built artifacts
-
-Dependabot keeps Python dependencies and GitHub Actions up to date.
-
-## License
-
-MIT
-
-## Contributing
-
-Issues and pull requests are welcome—see [GitHub](https://github.com/luni/check-by-torrent) to report bugs or propose enhancements.
+Remote benchmarks on the dedicated host only:
+`scripts/benchmark_remote.sh root@192.168.178.177`

@@ -13,13 +13,13 @@ pub const MAX_JOBS: usize = 512;
 pub enum IoMode {
     /// Select the default reader (currently buffered).
     Auto,
-    /// Sequential positioned reads hashed inline.
+    /// One sequential reader feeding bounded buffers to hash workers.
     Buffered,
     /// Independent positioned reads across worker threads.
     Parallel,
     /// Memory-mapped reads with bounded windows.
     Mmap,
-    /// Experimental Linux O_DIRECT reads.
+    /// Experimental Linux O_DIRECT reads into aligned bounce buffers.
     Direct,
 }
 

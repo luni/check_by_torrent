@@ -127,8 +127,8 @@ testing:
 - already-marked files are not re-marked in the final size check
   (Python prints redundant rename attempts)
 - incomplete prefixes of `.`, `..` or containing `:` are rejected
-- stricter manifest validation: ambiguous paths, duplicate keys,
-  v2-only torrents and empty file lists are malformed
+- stricter manifest validation: ambiguous or duplicate paths,
+  duplicate keys, v2-only torrents and empty file lists are malformed
 
 
 ## Development

@@ -1,0 +1,3 @@
+# Test fixtures must check out byte-exact: the torrent manifest declares
+# fixed lengths and hashes that CRLF conversion would break.
+tests/data/** binary

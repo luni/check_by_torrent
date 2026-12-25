@@ -4,7 +4,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # event_name keeps workflow_call runs (from release-plz) in their own
+  # group so they do not cancel - or get cancelled by - the direct
+  # push/PR run for the same ref.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 on:

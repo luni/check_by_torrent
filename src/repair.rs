@@ -2,6 +2,7 @@
 //! All filesystem changes go through here; readers stay read-only.
 
 use std::collections::{HashMap, HashSet};
+#[cfg(unix)]
 use std::ffi::CString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
@@ -303,15 +304,45 @@ fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-/// Windows `rename` already fails when the destination exists, so the
-/// check is only a clearer error. Other unix targets fall back to a
-/// best-effort check-then-rename.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+/// `MoveFileExW` without MOVEFILE_REPLACE_EXISTING is an atomic
+/// no-replace rename. std's `fs::rename` always passes the replace flag
+/// on Windows, so it cannot be used here.
+#[cfg(windows)]
+fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    unsafe extern "system" {
+        fn MoveFileExW(existing: *const u16, new_name: *const u16, flags: u32) -> i32;
+    }
+    let from_w: Vec<u16> = from
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let to_w: Vec<u16> = to
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: both pointers reference valid NUL-terminated wide strings
+    // that outlive the call.
+    let rc = unsafe { MoveFileExW(from_w.as_ptr(), to_w.as_ptr(), 0) };
+    if rc != 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Other unix targets fall back to a best-effort check-then-rename.
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     checked_rename(from, to)
 }
 
-#[cfg_attr(any(target_os = "linux", target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "linux", target_os = "macos", windows),
+    allow(dead_code)
+)]
 fn checked_rename(from: &Path, to: &Path) -> io::Result<()> {
     if lexists(to) {
         return Err(io::Error::new(

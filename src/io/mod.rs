@@ -226,6 +226,9 @@ fn open_with_flags(path: &Path, custom_flags: i32) -> io::Result<File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(custom_flags);
     }
+    // No custom flags exist on non-unix targets.
+    #[cfg(not(unix))]
+    let _ = custom_flags;
     options.open(path)
 }
 

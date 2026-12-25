@@ -143,19 +143,26 @@ fn lexists(path: &Path) -> bool {
 }
 
 fn key(path: &Path) -> String {
-    // Canonicalize first: it resolves symlinks AND returns the true
-    // on-disk casing. On case-insensitive filesystems a wrong-case path
-    // still canonicalizes to the real entry, so a payload file extracted
-    // with different casing is recognized as protected instead of being
-    // deleted as an orphan. On case-sensitive filesystems that same file
+    // Canonicalize first: it resolves symlinks and, where the filesystem
+    // is case-insensitive, a wrong-case path still resolves to the real
+    // entry. On top of that fold case on Windows/macOS: realpath does not
+    // reliably return the on-disk casing there, and an explicit fold is
+    // consistent on both sides of the comparison. The worst case of a
+    // fold collision is an orphan staying protected - never deletion of
+    // payload data. On case-sensitive filesystems a case-different file
     // is genuinely a different path - and genuinely an orphan.
-    if let Ok(canonical) = fs::canonicalize(path) {
-        return lexical_key(&canonical);
-    }
-    match resolve_nonstrict(path) {
-        Ok(resolved) => lexical_key(&resolved),
-        Err(_) => lexical_key(path),
-    }
+    let resolved = if let Ok(canonical) = fs::canonicalize(path) {
+        lexical_key(&canonical)
+    } else {
+        match resolve_nonstrict(path) {
+            Ok(resolved) => lexical_key(&resolved),
+            Err(_) => lexical_key(path),
+        }
+    };
+    #[cfg(any(windows, target_os = "macos"))]
+    return resolved.to_lowercase();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    resolved
 }
 
 /// Recursively collect regular files under `root` that are not protected.

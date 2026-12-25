@@ -60,7 +60,9 @@ pub struct Cli {
     #[arg(long)]
     pub incomplete_prefix: Option<String>,
     /// Rename corrupted files with prefix (default: incomplete.)
-    #[arg(long, num_args = 0..=1, default_missing_value = "incomplete.")]
+    /// Pass a custom prefix as --mark-incomplete=PREFIX; the space-separated
+    /// form is rejected so the positional PATH argument is never swallowed.
+    #[arg(long, num_args = 0..=1, default_missing_value = "incomplete.", require_equals = true)]
     pub mark_incomplete: Option<String>,
     /// Overwrite pieces with zeros when they should be empty
     /// (not downloaded) but contain data

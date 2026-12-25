@@ -37,7 +37,7 @@ fn mark_incomplete_custom_prefix() {
 
     let out = torsum(
         dir,
-        ["test.torrent", "--no-progress", "--mark-incomplete", "BAD."],
+        ["test.torrent", "--no-progress", "--mark-incomplete=BAD."],
     );
     assert_eq!(out.code, 1);
     assert!(dir.join("BAD.test.bin").exists());

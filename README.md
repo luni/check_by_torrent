@@ -87,7 +87,7 @@ every payload file at engine start; on torrents with very many files,
 
 `torsum` only reads payload unless one of these flags is given:
 
-- `--mark-incomplete [PREFIX]` renames corrupted files to `PREFIX<name>`
+- `--mark-incomplete[=PREFIX]` renames corrupted files to `PREFIX<name>`
   (default `incomplete.`) using a no-replace rename.
 - `--restore-incomplete` moves a verified `incomplete.`-prefixed file back
   to its declared name after the whole payload verifies.

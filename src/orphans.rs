@@ -143,6 +143,15 @@ fn lexists(path: &Path) -> bool {
 }
 
 fn key(path: &Path) -> String {
+    // Canonicalize first: it resolves symlinks AND returns the true
+    // on-disk casing. On case-insensitive filesystems a wrong-case path
+    // still canonicalizes to the real entry, so a payload file extracted
+    // with different casing is recognized as protected instead of being
+    // deleted as an orphan. On case-sensitive filesystems that same file
+    // is genuinely a different path - and genuinely an orphan.
+    if let Ok(canonical) = fs::canonicalize(path) {
+        return lexical_key(&canonical);
+    }
     match resolve_nonstrict(path) {
         Ok(resolved) => lexical_key(&resolved),
         Err(_) => lexical_key(path),

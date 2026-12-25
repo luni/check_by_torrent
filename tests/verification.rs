@@ -311,6 +311,39 @@ fn usage_error_exits_2_and_help_exits_0() {
 }
 
 #[test]
+fn mark_incomplete_never_swallows_positional_path() {
+    // A positional PATH after bare `--mark-incomplete` must keep its
+    // meaning: only `--mark-incomplete=PREFIX` may carry the value.
+    let tmp = tmpdir();
+    let (torrent, payload) = single_file(tmp.path(), "a.bin", b"data", PIECE);
+    let other = tmp.path().join("somedir");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::copy(&payload, other.join("a.bin")).unwrap();
+
+    // PATH after the bare flag is still the path: verification runs there.
+    let out = torsum(
+        tmp.path(),
+        [
+            torrent.to_str().unwrap(),
+            "--no-progress",
+            "--mark-incomplete",
+            other.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    // Prefix values only bind through the equals form.
+    let eq = torsum(
+        tmp.path(),
+        [
+            torrent.to_str().unwrap(),
+            "--no-progress",
+            "--mark-incomplete=BAD.",
+        ],
+    );
+    assert_eq!(eq.code, 0, "{}", eq.stderr);
+}
+
+#[test]
 fn missing_torrent_file_exits_1() {
     let tmp = tmpdir();
     let out = torsum(tmp.path(), ["no_such.torrent", "--no-progress"]);

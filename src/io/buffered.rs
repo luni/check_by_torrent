@@ -3,7 +3,9 @@
 //! ordered and sequential; backpressure comes from the buffer pool.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 
@@ -49,20 +51,28 @@ impl BufferedEngine {
         // One channel per worker keeps every piece's byte stream ordered.
         let mut worker_txs = Vec::with_capacity(jobs);
         let mut workers = Vec::with_capacity(jobs);
+        // Live-worker count, decremented by each worker's guard on exit -
+        // including panic. The reader watches it while waiting for pool
+        // buffers: a dead worker never returns its checked-out buffers,
+        // so waiting once all workers are gone would block forever.
+        let live = Arc::new(AtomicUsize::new(jobs));
         for _ in 0..jobs {
             let (wtx, wrx) = bounded::<WMsg>(jobs * 2);
             worker_txs.push(wtx);
             let rtx = res_tx.clone();
             let ptx = pool_tx.clone();
+            let live = live.clone();
             workers.push(thread::spawn(move || {
+                let _guard = WorkerGuard(live);
                 hash_worker(wrx, rtx, ptx);
             }));
         }
 
         let reader = {
             let ctx = ctx.clone();
+            let live = live.clone();
             thread::spawn(move || {
-                reader_thread(task_rx, worker_txs, res_tx, pool_rx, pool_tx, ctx);
+                reader_thread(task_rx, worker_txs, res_tx, pool_rx, pool_tx, ctx, live);
             })
         };
 
@@ -116,6 +126,16 @@ impl Drop for BufferedEngine {
     }
 }
 
+/// Decrements the live-worker count when a worker thread exits for any
+/// reason, including unwinding from a panic.
+struct WorkerGuard(Arc<AtomicUsize>);
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Sequential reader: walks each task's contributions, reads on-disk ranges
 /// into pooled buffers and forwards byte/zero messages to the piece's
 /// assigned worker. Errors become `Fail` messages routed the same way so
@@ -127,6 +147,7 @@ fn reader_thread(
     pool_rx: Receiver<Vec<u8>>,
     pool_tx: Sender<Vec<u8>>,
     ctx: Arc<WorkerContext>,
+    live: Arc<AtomicUsize>,
 ) {
     let mut cache = FileCache::new(HANDLE_CACHE_LIMIT);
     'outer: while let Ok(task) = task_rx.recv() {
@@ -161,9 +182,19 @@ fn reader_thread(
             let mut off = c.file_offset;
             let mut remaining = c.len;
             while remaining > 0 {
-                let mut buf = match pool_rx.recv() {
-                    Ok(buf) => buf,
-                    Err(_) => break 'outer,
+                // Buffers return through the workers; when every worker
+                // is dead (panic) no buffer can ever come back, so stop
+                // instead of blocking here forever - the coordinator's
+                // liveness check turns the lost piece into an error.
+                let mut buf = loop {
+                    if live.load(Ordering::SeqCst) == 0 {
+                        break 'outer;
+                    }
+                    match pool_rx.recv_timeout(Duration::from_millis(50)) {
+                        Ok(buf) => break buf,
+                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
+                        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break 'outer,
+                    }
                 };
                 let want = remaining.min(buf.len() as u64) as usize;
                 match read_up_to(handle, &mut buf[..want], off) {

@@ -139,33 +139,36 @@ fn write_zeros(path: &Path, offset: u64, len: u64) -> io::Result<()> {
 }
 
 /// Rename `path` to a prefixed sibling without replacing existing entries.
+/// Returns true when the file was actually renamed (or would be, in dry
+/// run). `renamed` deduplicates attempts per path within a run regardless
+/// of outcome, so a failed rename is neither retried nor reported as marked.
 pub fn mark_file_incomplete(
     path: &Path,
     prefix: &str,
     renamed: &mut HashSet<PathBuf>,
     dry_run: bool,
     reporter: &mut dyn Reporter,
-) {
+) -> bool {
     if !renamed.insert(path.to_path_buf()) {
-        return;
+        return false;
     }
     if !path.exists() {
         reporter.message(&format!("Cannot rename missing file: {}", path.display()));
-        return;
+        return false;
     }
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         reporter.message(&format!(
             "Cannot rename file with invalid name: {}",
             path.display()
         ));
-        return;
+        return false;
     };
     if name.starts_with(prefix) {
         reporter.message(&format!(
             "File already marked incomplete: {}",
             path.display()
         ));
-        return;
+        return false;
     }
     let mut target = path.with_file_name(format!("{prefix}{name}"));
     let mut counter = 1u32;
@@ -179,11 +182,17 @@ pub fn mark_file_incomplete(
             path.display(),
             target.display()
         ));
-        return;
+        return true;
     }
     match rename_no_replace(path, &target) {
-        Ok(()) => reporter.message(&format!("Renamed incomplete file to: {}", target.display())),
-        Err(e) => reporter.message(&format!("Failed to rename {}: {e}", path.display())),
+        Ok(()) => {
+            reporter.message(&format!("Renamed incomplete file to: {}", target.display()));
+            true
+        }
+        Err(e) => {
+            reporter.message(&format!("Failed to rename {}: {e}", path.display()));
+            false
+        }
     }
 }
 
@@ -268,12 +277,41 @@ fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     Err(err)
 }
 
-#[cfg(not(target_os = "linux"))]
+/// Rename without replacing an existing destination. macOS has no
+/// renameat2 but offers renameatx_np with RENAME_EXCL.
+#[cfg(target_os = "macos")]
+fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let from_c = CString::new(from.as_os_str().as_bytes())
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let to_c = CString::new(to.as_os_str().as_bytes())
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    // SAFETY: both pointers reference valid NUL-terminated path strings.
+    let rc = unsafe {
+        libc::renameatx_np(
+            libc::AT_FDCWD,
+            from_c.as_ptr(),
+            libc::AT_FDCWD,
+            to_c.as_ptr(),
+            libc::RENAME_EXCL,
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Windows `rename` already fails when the destination exists, so the
+/// check is only a clearer error. Other unix targets fall back to a
+/// best-effort check-then-rename.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     checked_rename(from, to)
 }
 
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+#[cfg_attr(any(target_os = "linux", target_os = "macos"), allow(dead_code))]
 fn checked_rename(from: &Path, to: &Path) -> io::Result<()> {
     if lexists(to) {
         return Err(io::Error::new(

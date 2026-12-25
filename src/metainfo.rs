@@ -146,6 +146,15 @@ pub fn parse_metainfo(data: &[u8]) -> Result<MetaInfo> {
         }
     }
 
+    // Piece-range arithmetic computes `piece_index * piece_length +
+    // piece_size` per piece; the largest value is bounded by
+    // total_length + piece_length, so that sum must not overflow.
+    if total_length.checked_add(piece_length).is_none() {
+        return Err(TorsumError::invalid_info(
+            "total length too large for piece arithmetic",
+        ));
+    }
+
     let expected_pieces = total_length.div_ceil(piece_length);
     if piece_hashes.len() as u64 != expected_pieces {
         return Err(TorsumError::invalid_info(format!(
@@ -295,6 +304,21 @@ mod tests {
 
         let v2 = torrent(b"4:name4:test9:file treele12:meta versioni2e");
         assert!(parse_metainfo(&v2).is_err());
+    }
+
+    #[test]
+    fn rejects_piece_arithmetic_overflow() {
+        // total_length = u64::MAX with piece_length = 1: one hash per
+        // byte is impossible to encode, but the overflow guard must fire
+        // before piece count arithmetic wraps. Use piece_length 2 so the
+        // hash count can technically match.
+        let pieces = vec![0u8; 20];
+        let mut info =
+            b"4:name4:test6:lengthi18446744073709551615e12:piece lengthi2e7:pieces".to_vec();
+        info.extend_from_slice(format!("{}:", pieces.len()).as_bytes());
+        info.extend_from_slice(&pieces);
+        let data = torrent(&info);
+        assert!(parse_metainfo(&data).is_err());
     }
 
     #[test]

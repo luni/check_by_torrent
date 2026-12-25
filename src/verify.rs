@@ -158,6 +158,7 @@ pub fn verify_prepared(
     }
 
     let mut renamed: HashSet<PathBuf> = HashSet::new();
+    let mut marked: HashSet<PathBuf> = HashSet::new();
     let skipped: HashSet<usize> = missing.iter().chain(&nonregular).copied().collect();
 
     let size_mismatches = collect_size_mismatches(ctx, &resolved, &skipped);
@@ -174,15 +175,18 @@ pub fn verify_prepared(
         if !options.continue_on_error && !options.overwrite_empty_pieces {
             if let Some(prefix) = &options.mark_incomplete_prefix {
                 for (index, _, _) in &size_mismatches {
-                    repair::mark_file_incomplete(
+                    if repair::mark_file_incomplete(
                         &resolved[*index].path,
                         prefix,
                         &mut renamed,
                         options.dry_run,
                         reporter,
-                    );
+                    ) {
+                        marked.insert(resolved[*index].path.clone());
+                    }
                 }
             }
+            report.marked_files = marked.iter().cloned().collect();
             return Ok(report);
         }
         reporter.message("\nContinuing despite file size mismatches.");
@@ -303,6 +307,7 @@ pub fn verify_prepared(
             },
             &mut reported,
             &mut renamed,
+            &mut marked,
             reporter,
         );
         report.pieces_mismatched += 1;
@@ -325,20 +330,22 @@ pub fn verify_prepared(
     if !final_mismatches.is_empty() {
         if let Some(prefix) = &options.mark_incomplete_prefix {
             for (index, _, _) in &final_mismatches {
-                repair::mark_file_incomplete(
+                if repair::mark_file_incomplete(
                     &resolved[*index].path,
                     prefix,
                     &mut renamed,
                     options.dry_run,
                     reporter,
-                );
+                ) {
+                    marked.insert(resolved[*index].path.clone());
+                }
             }
         }
     }
 
     report.success =
         !failed && missing.is_empty() && nonregular.is_empty() && final_mismatches.is_empty();
-    report.marked_files = renamed.into_iter().collect();
+    report.marked_files = marked.into_iter().collect();
 
     if report.success && options.restore_incomplete {
         repair::restore_incomplete_files(&substitutions, options.dry_run, reporter);
@@ -444,10 +451,12 @@ fn resolve_payload_files(
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("."));
         if path_exists(&parent)? {
+            // Same shape requirement as the original: a directory or fifo
+            // named like the incomplete variant is not a substitute.
             let candidate = prefixes
                 .iter()
                 .filter_map(|p| prefixed_path(path, p))
-                .find(|c| path_exists(c).unwrap_or(false));
+                .find(|c| path_is_regular_file(c).unwrap_or(false));
             if let Some(candidate) = candidate {
                 // The substitute must stay inside the declared parent and must
                 // not alias another declared file.
@@ -589,6 +598,7 @@ fn report_mismatch(
     ctx: &MismatchContext<'_>,
     reported: &mut HashSet<PathBuf>,
     renamed: &mut HashSet<PathBuf>,
+    marked: &mut HashSet<PathBuf>,
     reporter: &mut dyn Reporter,
 ) {
     let mut newly: Vec<PathBuf> = Vec::new();
@@ -616,7 +626,15 @@ fn report_mismatch(
         }
         if let Some(prefix) = &ctx.options.mark_incomplete_prefix {
             for path in &newly {
-                repair::mark_file_incomplete(path, prefix, renamed, ctx.options.dry_run, reporter);
+                if repair::mark_file_incomplete(
+                    path,
+                    prefix,
+                    renamed,
+                    ctx.options.dry_run,
+                    reporter,
+                ) {
+                    marked.insert(path.clone());
+                }
             }
         }
         reporter.message(&format!("Expected hash: {}", hex(ctx.expected)));

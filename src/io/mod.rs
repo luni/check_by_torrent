@@ -113,9 +113,12 @@ pub fn read_up_to(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize>
     Ok(done)
 }
 
-/// Bounded cache of read-only file handles keyed by path.
+/// Bounded cache of read-only file handles keyed by path. Evicts the
+/// least recently used entry; pieces spanning more files than the
+/// capacity re-open handles instead of thrashing the whole cache.
 pub struct FileCache {
     files: HashMap<PathBuf, File>,
+    order: std::collections::VecDeque<PathBuf>,
     capacity: usize,
 }
 
@@ -123,17 +126,29 @@ impl FileCache {
     pub fn new(capacity: usize) -> Self {
         Self {
             files: HashMap::new(),
+            order: std::collections::VecDeque::new(),
             capacity: capacity.max(1),
         }
     }
 
     pub fn get(&mut self, path: &Path) -> Result<&File> {
-        if !self.files.contains_key(path) {
+        if self.files.contains_key(path) {
+            // Touch: move to the back of the LRU order. The scan is
+            // linear but the capacity is small.
+            if let Some(pos) = self.order.iter().position(|p| p == path) {
+                if let Some(p) = self.order.remove(pos) {
+                    self.order.push_back(p);
+                }
+            }
+        } else {
             if self.files.len() >= self.capacity {
-                self.files.clear();
+                if let Some(oldest) = self.order.pop_front() {
+                    self.files.remove(&oldest);
+                }
             }
             let file = File::open(path).map_err(|source| TorsumError::read(path, source))?;
             self.files.insert(path.to_path_buf(), file);
+            self.order.push_back(path.to_path_buf());
         }
         Ok(self.files.get(path).unwrap())
     }

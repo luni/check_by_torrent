@@ -1,0 +1,31 @@
+[package]
+name = "torsum"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Fast piecewise integrity verification of local files against BitTorrent v1 .torrent hashes"
+license = "MIT"
+repository = "https://github.com/luni/torsum"
+homepage = "https://github.com/luni/torsum"
+readme = "README.md"
+keywords = ["torrent", "checksum", "integrity", "verification", "sha1"]
+
+[dependencies]
+clap = { version = "4.5.7", features = ["derive"] }
+crossbeam-channel = "0.5.15"
+indicatif = "0.18.4"
+memmap2 = "0.9.11"
+sha1 = "0.11.0"
+thiserror = "=2.0.21"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "=0.2.191"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+opt-level = 3

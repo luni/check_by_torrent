@@ -3,3 +3,8 @@
 # published version. Version bumps in Cargo.toml alone never publish.
 release_always = false
 repo_url = "https://github.com/luni/torsum"
+# GitHub-only releases: never touch crates.io, derive release state from
+# git tags instead of the registry.
+publish = false
+git_only = true
+git_release_enable = true

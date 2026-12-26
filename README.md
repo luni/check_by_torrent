@@ -21,11 +21,8 @@ the `python-legacy` branch for the last Python release).
 
 ## Installation
 
-From crates.io, once published:
-
-```bash
-cargo install torsum --locked
-```
+Prebuilt binaries for Linux (static musl), Windows and macOS are attached
+to the [GitHub releases](https://github.com/luni/torsum/releases).
 
 From source:
 

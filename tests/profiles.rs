@@ -120,3 +120,33 @@ fn profile_with_jobs_and_multi_file() {
         );
     }
 }
+
+#[test]
+fn resolution_is_reported_on_stderr() {
+    let outcome = verify_with(&["--io-profile", "hdd"]);
+    assert!(
+        outcome.stderr.contains("reader=buffered") && outcome.stderr.contains("profile=hdd"),
+        "stderr={}",
+        outcome.stderr
+    );
+    // the informational line must not leak into stdout: python parity lives there
+    assert!(
+        !outcome.stdout.contains("reader="),
+        "stdout={}",
+        outcome.stdout
+    );
+
+    let explicit = verify_with(&["--io-mode", "parallel"]);
+    assert!(
+        explicit.stderr.contains("reader=parallel") && explicit.stderr.contains("explicit"),
+        "stderr={}",
+        explicit.stderr
+    );
+
+    let auto = verify_with(&[]);
+    assert!(
+        auto.stderr.contains("profile=auto->"),
+        "stderr={}",
+        auto.stderr
+    );
+}

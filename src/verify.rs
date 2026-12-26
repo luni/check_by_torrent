@@ -203,13 +203,25 @@ pub fn verify_prepared(
     // Storage profile resolution: explicit --io-mode wins; otherwise the
     // profile (auto-detected from the backing device of the data root)
     // picks the reader. Detection only runs when it can influence the choice.
-    let effective_io_mode = match options.io_mode {
-        IoMode::Auto => options
-            .io_profile
-            .resolve(&[ctx.root.as_path()])
-            .default_io_mode(options.jobs),
-        explicit => explicit,
+    let (effective_io_mode, origin) = match options.io_mode {
+        IoMode::Auto => {
+            let profile = options.io_profile.resolve(&[ctx.root.as_path()]);
+            let mode = profile.default_io_mode(options.jobs);
+            let resolved = format!("{profile:?}").to_lowercase();
+            let origin = match options.io_profile {
+                crate::profile::IoProfile::Auto => format!("profile=auto->{resolved}"),
+                _ => format!("profile={resolved}"),
+            };
+            (mode, origin)
+        }
+        explicit => (explicit, "explicit --io-mode".to_string()),
     };
+    eprintln!(
+        "io: reader={} jobs={} {}",
+        format!("{effective_io_mode:?}").to_lowercase(),
+        options.jobs,
+        origin
+    );
     let mut engine = build_engine(
         effective_io_mode,
         options.jobs,

@@ -357,6 +357,7 @@ mod tests {
         assert_eq!(detect(&[""]), detect(&["."]));
     }
 
+    #[cfg(target_os = "linux")]
     mod detect {
         use super::super::*;
         use std::os::unix::fs::symlink;

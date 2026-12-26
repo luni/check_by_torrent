@@ -60,20 +60,29 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
 
-      - name: Package and upload
+      - name: Package (windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $name = "torsum-${{ inputs.tag }}-${{ matrix.label }}"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/${{ matrix.binary }}" dist/
+          Compress-Archive -Path "dist/${{ matrix.binary }}" -DestinationPath "dist/$name.zip"
+          echo "asset=dist/$name.zip" >> $env:GITHUB_ENV
+
+      - name: Package (unix)
+        if: matrix.os != 'windows-latest'
         shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           name="torsum-${{ inputs.tag }}-${{ matrix.label }}"
           mkdir -p dist
-          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "dist/"
-          if [ "${{ matrix.os }}" = "windows-latest" ]; then
-            (cd dist && zip -q "$name.zip" "${{ matrix.binary }}")
-            asset="dist/$name.zip"
-          else
-            (cd dist && tar -czf "$name.tar.gz" "${{ matrix.binary }}")
-            asset="dist/$name.tar.gz"
-          fi
-          gh release upload "${{ inputs.tag }}" "$asset" --clobber
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" dist/
+          (cd dist && tar -czf "$name.tar.gz" "${{ matrix.binary }}")
+          echo "asset=dist/$name.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Upload asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ inputs.tag }}" "$asset" --clobber

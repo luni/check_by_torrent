@@ -6,9 +6,6 @@ checksums it validates local data piecewise against the torrent manifest:
 it finds missing files, size mismatches and piece-level corruption before
 you seed or archive the data.
 
-It is the Rust rewrite of the archived Python tool `check-by-torrent` (see
-the `python-legacy` branch for the last Python release).
-
 ## Requirements
 
 - BitTorrent **v1** `.torrent` files only (SHA-1 piece hashes). v2-only
@@ -119,28 +116,6 @@ existing file.
 | 0 | verification successful |
 | 1 | verification failed, or an I/O/metainfo error occurred |
 | 2 | command-line usage error |
-
-## Migrating from check-by-torrent (PyPI)
-
-Replace `check-by-torrent` with `torsum`; the flag surface is compatible.
-The Python release is preserved on the `python-legacy` branch and is no
-longer updated. Output and exit codes match the Python tool (orphan
-listings are sorted deterministically rather than in filesystem order);
-the remaining deliberate differences are hardening, verified by
-differential testing:
-
-- the orphan scan never deletes incomplete-prefixed variants of payload
-  files or numbered collision renames (Python deletes them as orphans),
-  and lists symlinks as ambiguous instead of deleting them
-- zero-piece repair refuses hard-linked files instead of corrupting
-  every linked copy, and never follows symlinks
-- non-regular files (directories, fifos) are rejected before hashing
-  instead of failing mid-read
-- already-marked files are not re-marked in the final size check
-  (Python prints redundant rename attempts)
-- incomplete prefixes of `.`, `..` or containing `:` are rejected
-- stricter manifest validation: ambiguous or duplicate paths,
-  duplicate keys, v2-only torrents and empty file lists are malformed
 
 
 ## Development

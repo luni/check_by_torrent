@@ -72,10 +72,89 @@ fn detect<P: AsRef<std::path::Path>>(paths: &[P]) -> IoProfile {
             path
         };
         if let Ok(meta) = std::fs::metadata(path) {
-            devs.push(gnu_dev_split(meta.dev()));
+            let dev = gnu_dev_split(meta.dev());
+            // Virtual filesystems (btrfs, overlayfs, fuse) report an st_dev
+            // with no /sys/dev/block entry, hiding the backing block device.
+            // Fall back to the mount table: the mount source is a real block
+            // device whose rdev resolves in sysfs.
+            if sysfs_dev_exists(std::path::Path::new("/sys"), dev) {
+                devs.push(dev);
+            } else if let Some(fallback) = mount_table_dev(path) {
+                devs.push(fallback);
+            }
         }
     }
     detect_devs(std::path::Path::new("/sys"), &devs)
+}
+
+#[cfg(target_os = "linux")]
+fn sysfs_dev_exists(sys_root: &std::path::Path, dev: (u64, u64)) -> bool {
+    sys_root
+        .join("dev/block")
+        .join(format!("{}:{}", dev.0, dev.1))
+        .exists()
+}
+
+/// Unescape octal sequences (\040 space etc) used in /proc/self/mounts.
+#[cfg(target_os = "linux")]
+fn unescape_mount_field(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let oct: String = chars.by_ref().take(3).collect();
+            if let Ok(v) = u8::from_str_radix(&oct, 8) {
+                out.push(v as char);
+                continue;
+            }
+            out.push('\\');
+            out.push_str(&oct);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Resolve the block device backing `path` through /proc/self/mounts: longest
+/// mount-point prefix wins, its source device is stat'ed for rdev.
+#[cfg(target_os = "linux")]
+fn mount_table_dev(path: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical = canonical.to_str()?;
+    let table = std::fs::read_to_string("/proc/self/mounts").ok()?;
+    let mut best: Option<(usize, String)> = None;
+    for line in table.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(dev), Some(mountpoint)) = (fields.next(), fields.next()) else {
+            continue;
+        };
+        let mountpoint = unescape_mount_field(mountpoint);
+        let matches = canonical == mountpoint
+            || (canonical.starts_with(&mountpoint)
+                && canonical[mountpoint.len()..].starts_with('/')
+                && !mountpoint.ends_with('/'))
+            || mountpoint == "/";
+        if matches {
+            let len = mountpoint.len();
+            if best.as_ref().is_none_or(|(l, _)| len > *l) {
+                best = Some((len, unescape_mount_field(dev)));
+            }
+        }
+    }
+    let (_, dev) = best?;
+    let meta = std::fs::metadata(&dev)
+        .or_else(|_| {
+            // some systems record bare device names; resolve those through /dev
+            if dev.starts_with('/') {
+                std::fs::metadata(&dev)
+            } else {
+                std::fs::metadata(format!("/dev/{dev}"))
+            }
+        })
+        .ok()?;
+    Some(gnu_dev_split(meta.rdev()))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -257,6 +336,21 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn mount_field_unescaping() {
+        assert_eq!(unescape_mount_field("/media/My\\040Docs"), "/media/My Docs");
+        assert_eq!(unescape_mount_field("plain"), "plain");
+        assert_eq!(unescape_mount_field("a\\011b"), "a\tb");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn mount_table_resolves_root() {
+        // every linux system has / mounted; resolution must yield some device
+        assert!(mount_table_dev(std::path::Path::new("/")).is_some());
+    }
+
     #[test]
     #[cfg(target_os = "linux")]
     fn empty_path_means_current_directory() {

@@ -63,7 +63,15 @@ fn detect<P: AsRef<std::path::Path>>(paths: &[P]) -> IoProfile {
     use std::os::unix::fs::MetadataExt;
     let mut devs = Vec::new();
     for path in paths {
-        if let Ok(meta) = std::fs::metadata(path.as_ref()) {
+        // The empty path means the current directory throughout this crate
+        // (a bare torrent filename has an empty parent); metadata("") fails.
+        let path = path.as_ref();
+        let path = if path.as_os_str().is_empty() {
+            std::path::Path::new(".")
+        } else {
+            path
+        };
+        if let Ok(meta) = std::fs::metadata(path) {
             devs.push(gnu_dev_split(meta.dev()));
         }
     }
@@ -249,6 +257,12 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn empty_path_means_current_directory() {
+        assert_eq!(detect(&[""]), detect(&["."]));
+    }
+
     mod detect {
         use super::super::*;
         use std::os::unix::fs::symlink;

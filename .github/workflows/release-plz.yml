@@ -22,6 +22,8 @@ jobs:
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.detect.outputs.tag }}
 
     steps:
       - name: Checkout code
@@ -40,3 +42,22 @@ jobs:
         uses: MarcoIeni/release-plz-action@v0.5
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Detect whether this push was released
+        id: detect
+        run: |
+          git fetch --tags --force origin >/dev/null 2>&1
+          tag=$(git describe --tags --exact-match --match "v*" HEAD 2>/dev/null || true)
+          if [ -n "$tag" ]; then
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          fi
+
+  binaries:
+    name: Release binaries
+    needs: release-plz
+    if: needs.release-plz.outputs.tag != ''
+    uses: ./.github/workflows/release-binaries.yml
+    with:
+      tag: ${{ needs.release-plz.outputs.tag }}
+    permissions:
+      contents: write

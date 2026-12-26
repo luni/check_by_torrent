@@ -1,14 +1,24 @@
 name: release binaries
 
-# release-plz creates the git tag + GitHub release when a release PR merges;
-# the published event is the race-free point to attach prebuilt binaries.
+# Reusable workflow building and attaching the release binaries. Called from
+# release-plz.yml after a release is created; can also be dispatched manually
+# (e.g. for a release that predates the automation).
 
 permissions:
   contents: write
 
 on:
-  release:
-    types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+        type: string
+        description: release tag to build and attach binaries for (e.g. v0.1.0)
 
 jobs:
   build:
@@ -35,6 +45,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
 
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@master
@@ -54,7 +66,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          name="torsum-${{ github.ref_name }}-${{ matrix.label }}"
+          name="torsum-${{ inputs.tag }}-${{ matrix.label }}"
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "dist/"
           if [ "${{ matrix.os }}" = "windows-latest" ]; then
@@ -64,4 +76,4 @@ jobs:
             (cd dist && tar -czf "$name.tar.gz" "${{ matrix.binary }}")
             asset="dist/$name.tar.gz"
           fi
-          gh release upload "${{ github.ref_name }}" "$asset" --clobber
+          gh release upload "${{ inputs.tag }}" "$asset" --clobber

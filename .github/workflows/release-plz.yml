@@ -38,6 +38,9 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
+      - name: Record existing tags
+        run: git ls-remote --tags origin | awk '{print $2}' | sort > /tmp/tags-before
+
       - name: Run release-plz
         uses: MarcoIeni/release-plz-action@v0.5
         env:
@@ -46,8 +49,9 @@ jobs:
       - name: Detect whether this push was released
         id: detect
         run: |
-          git fetch --tags --force origin >/dev/null 2>&1
-          tag=$(git describe --tags --exact-match --match "v*" HEAD 2>/dev/null || true)
+          git ls-remote --tags origin | awk '{print $2}' | sort > /tmp/tags-after
+          new=$(comm -13 /tmp/tags-before /tmp/tags-after | grep '^refs/tags/v' | grep -v '\^' | head -1)
+          tag=${new#refs/tags/}
           if [ -n "$tag" ]; then
             echo "tag=$tag" >> "$GITHUB_OUTPUT"
           fi

@@ -389,3 +389,32 @@ fn many_files_verify_with_bounded_handle_cache() {
         assert_eq!(out.code, 0, "{mode} stderr: {}", out.stderr);
     }
 }
+
+#[test]
+fn unicode_paths_in_multi_file_torrent_verify() {
+    // Multi-file manifest with UTF-8 directory and file components: byte-vs-
+    // character confusion in path handling must not break resolution.
+    let tmp = tmpdir();
+    let entries = vec![
+        MultiEntry::file(&["daten", "übung-ß.bin"], vec![b'u'; 700]),
+        MultiEntry::file(&["日本語", "ファイル.bin"], vec![b'j'; 300]),
+        MultiEntry::file(&["daten", "plain.bin"], vec![b'p'; 200]),
+    ];
+    let (torrent, _root) = multi_file(tmp.path(), "datenwurzel-ö", &entries, PIECE);
+    for mode in ["parallel", "buffered"] {
+        let out = torsum(
+            tmp.path(),
+            [
+                torrent.to_str().unwrap(),
+                "--no-progress",
+                "--io-mode",
+                mode,
+            ],
+        );
+        assert_eq!(out.code, 0, "mode={mode} stderr: {}", out.stderr);
+        assert!(
+            out.stdout.contains("Verification successful"),
+            "mode={mode}"
+        );
+    }
+}

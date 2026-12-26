@@ -71,6 +71,17 @@ def normalize_output(text):
     flush()
     return '\n'.join(result)
 
+UNICODE_DIRS = ['sub', 'daten-üöä', '日本語', 'données-é', 'sub']
+UNICODE_FILES = ['übung-ß', 'ファイル', 'café-é', 'f']
+
+
+def component(rng, pool, i):
+    if pool is UNICODE_FILES and rng.random() < 0.3:
+        return f'{rng.choice(pool)}{i}.bin'
+    if pool is UNICODE_DIRS and rng.random() < 0.3:
+        return rng.choice(pool)
+    return 'sub' if pool is UNICODE_DIRS else f'f{i}.bin'
+
 def gen(rng):
     piece_len = rng.choice([512, 4096, 16384])
     single = rng.random() < 0.35
@@ -80,23 +91,27 @@ def gen(rng):
         pieces = b''.join(sha1(content[o:o+piece_len]) for o in range(0, len(content), piece_len))
         tb = enc({b'info': {b'name': b'solo.bin', b'piece length': piece_len, b'pieces': pieces, b'length': len(content)}})
         files = [('solo.bin', content)]
+        root_name = 'data'
     else:
         nfiles = rng.randint(2, 5)
         files = []
         for i in range(nfiles):
             size = rng.choice([0, rng.randint(1, 500), rng.randint(1, piece_len)])
             content = bytes(size) if rng.random() < 0.3 else rng.randbytes(size)
-            # nested paths sometimes
+            # nested paths sometimes, unicode components sometimes
+            fname = component(rng, UNICODE_FILES, i)
             if rng.random() < 0.4:
                 depth = rng.randint(1, 3)
-                name = '/'.join(['sub'] * depth + [f'f{i}.bin'])
+                dirs = [component(rng, UNICODE_DIRS, i) for _ in range(depth)]
+                name = '/'.join(dirs + [fname])
             else:
-                name = f'f{i}.bin'
+                name = fname
             files.append((name, content))
         stream = b''.join(c for _, c in files)
         fentries = [{b'length': len(c), b'path': [p.encode() for p in n.split('/')]} for n, c in files]
         pieces = b''.join(sha1(stream[o:o+piece_len]) for o in range(0, len(stream), piece_len))
-        tb = enc({b'info': {b'name': b'data', b'piece length': piece_len, b'pieces': pieces, b'files': fentries}})
+        root_name = 'daten-ö' if rng.random() < 0.25 else 'data'
+        tb = enc({b'info': {b'name': root_name.encode(), b'piece length': piece_len, b'pieces': pieces, b'files': fentries}})
 
     mutations = []
     for name, content in files:
@@ -136,20 +151,20 @@ def gen(rng):
         open(os.path.join(d, 'test.torrent'), 'wb').write(tb)
         for name, c in mutations:
             if c is None: continue
-            rel = name if single else os.path.join('data', name)
+            rel = name if single else os.path.join(root_name, name)
             p = os.path.join(d, rel)
             os.makedirs(os.path.dirname(p), exist_ok=True) if os.path.dirname(rel) else None
             open(p, 'wb').write(c)
         if incomplete:
             base, parent, c = incomplete
-            rel = os.path.join('data', parent, base) if (parent and not single) else (os.path.join('data', base) if not single else base)
+            rel = os.path.join(root_name, parent, base) if (parent and not single) else (os.path.join(root_name, base) if not single else base)
             p = os.path.join(d, rel)
             os.makedirs(os.path.dirname(p), exist_ok=True) if os.path.dirname(rel) else None
             open(p, 'wb').write(c)
         # random orphan files inside the tree (deterministic content)
         if not single and orphans:
             for oi, oc in enumerate(orphans):
-                open(os.path.join(d, 'data', f'orphan{oi}.bin'), 'wb').write(oc)
+                open(os.path.join(d, root_name, f'orphan{oi}.bin'), 'wb').write(oc)
     return setup, flags
 
 rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
